@@ -95,7 +95,7 @@ YAML
 * `apply_only` - Optional. When `true`, the resource is never deleted on `terraform destroy`. Default `false`.
 * `ignore_fields` - Optional. List of map fields to ignore when detecting drift. They are still sent on every apply. See below for more details.
 * `show_drift_values` - Optional. Controls how leaf values appear in the computed `drift` attribute. One of `none` (default; renders `<drift>` markers, paths only), `hash` (renders `<was:HASH now:HASH>` short-hash markers), or `full` (renders literal before/after values, parity with `kubectl diff`). Secret `data` / `stringData` paths and `mask_paths` globs always mask their leaves regardless of mode. See [Drift Visualisation](#drift-visualisation) below.
-* `mask_paths` - Optional. Glob paths whose leaves are masked in the `drift` attribute regardless of `show_drift_values`. Supports `*` (one path segment) and `**` (zero or more segments). E.g. `spec.template.spec.containers.*.env.*.value` or `**.password`. Layers on top of the built-in Secret masking.
+* `mask_paths` - Optional. Glob paths whose leaves are masked in the `drift` attribute regardless of `show_drift_values`. Supports `*` (one path segment) and `**` (zero or more segments); a list index may be written as `0` or `[0]`. E.g. `spec.template.spec.containers.*.env.*.value` or `**.password`. Layers on top of the built-in Secret masking.
 * `drift_engine` - Optional. Algorithm used to detect drift. `client` (default) compares the user's manifest to the live object client-side; fast (no extra API calls) but susceptible to false drift on arrays, server-side defaulting, and admission-webhook mutations. `server` runs an SSA dry-run patch against the apiserver and uses the response as the desired side of the comparison; same semantics as `kubectl diff`. Costs one extra API call per Read and requires PATCH on the resource's kind in RBAC. Falls back to `client` on patch failure with a `[WARN]` log.
 * `override_namespace` - Optional. Override the namespace to apply the kubernetes resource to, ignoring any declared namespace in the `yaml_body`.
 * `validate_schema` - Optional. Setting to `false` will mimic `kubectl apply --validate=false` mode. Default `true`.
@@ -372,7 +372,9 @@ YAML
 ```
 
 For arrays, the syntax is indexed based on the element position. For example, to ignore the `caBundle` field in the
-below manifest, would be: `webhooks.0.clientConfig.caBundle`
+below manifest, would be: `webhooks.0.clientConfig.caBundle`. The index may also be written as `[0]`
+(`webhooks.[0].clientConfig.caBundle`), and an entry may end at an element, such as `spec.containers.0.args.1` or
+`webhooks.0`.
 
 ```hcl
 resource "kubectl_manifest" "test" {
