@@ -298,7 +298,8 @@ func (r *manifestResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 			"ignore_fields": schema.ListAttribute{
 				Optional:    true,
 				ElementType: types.StringType,
-				Description: "Dot-paths into the manifest whose drift should be ignored. Set for fields managed by Operators or other controllers that mutate values after apply.",
+				Description: "Dot-paths into the manifest whose drift should be ignored. Set for fields managed by Operators or other controllers that mutate values after apply. " +
+					"A list index may be written as `0` or `[0]`.",
 			},
 			"wait": schema.BoolAttribute{
 				Optional:    true,

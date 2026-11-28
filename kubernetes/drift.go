@@ -321,7 +321,8 @@ func RenderDrift(desired, live map[string]interface{}, opts DriftOptions) string
 
 // collectMapDrift walks a map pair and returns the drift subtree plus a
 // bool indicating whether anything drifted under this node. bare is path
-// with list indices written as `N` instead of `[N]`, for ignore matching.
+// with list indices written as `N` instead of `[N]`, for ignore and mask
+// matching.
 func collectMapDrift(desired, live map[string]interface{}, path, bare []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) (map[string]interface{}, bool) {
 	result := map[string]interface{}{}
 	keys := make([]string, 0, len(desired))
