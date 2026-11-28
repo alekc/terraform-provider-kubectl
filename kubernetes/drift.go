@@ -490,7 +490,7 @@ func wrapIndexedItem(idx int, child interface{}) interface{} {
 // renderLeaf produces the leaf representation for a drifted scalar / type
 // mismatch. masks and mode together control how visible the values are.
 func renderLeaf(desired, live interface{}, path, bare []string, masks []maskGlob, mode ShowMode) interface{} {
-	if pathMasked(path, bare, masks) {
+	if pathMasked(path, bare, masks) || valueMasked(desired, path, bare, masks) || valueMasked(live, path, bare, masks) {
 		return sensitiveDriftMarker
 	}
 	switch mode {
@@ -765,6 +765,52 @@ func pathMasked(path, bare []string, masks []maskGlob) bool {
 	for _, g := range masks {
 		if globMatch(g.segments, path, bare) {
 			return true
+		}
+	}
+	return false
+}
+
+// valueMasked reports whether any descendant path of a composite value matches
+// masks, preventing masked children from leaking on a type mismatch.
+func valueMasked(v interface{}, path, bare []string, masks []maskGlob) bool {
+	if len(masks) == 0 {
+		return false
+	}
+	switch v.(type) {
+	case map[string]interface{}, []interface{}:
+	default:
+		return false
+	}
+	pathBuf := make([]string, len(path), len(path)+4)
+	copy(pathBuf, path)
+	bareBuf := make([]string, len(bare), len(bare)+4)
+	copy(bareBuf, bare)
+	return descendantMasked(v, pathBuf, bareBuf, masks)
+}
+
+// descendantMasked walks map and slice children against masks using path and
+// bare as scratch space; callers pass owned copies to avoid aliasing.
+func descendantMasked(v interface{}, path, bare []string, masks []maskGlob) bool {
+	switch c := v.(type) {
+	case map[string]interface{}:
+		for k, child := range c {
+			path = append(path, k)
+			bare = append(bare, k)
+			if pathMasked(path, bare, masks) || descendantMasked(child, path, bare, masks) {
+				return true
+			}
+			path = path[:len(path)-1]
+			bare = bare[:len(bare)-1]
+		}
+	case []interface{}:
+		for i, child := range c {
+			path = append(path, fmt.Sprintf("[%d]", i))
+			bare = append(bare, strconv.Itoa(i))
+			if pathMasked(path, bare, masks) || descendantMasked(child, path, bare, masks) {
+				return true
+			}
+			path = path[:len(path)-1]
+			bare = bare[:len(bare)-1]
 		}
 	}
 	return false
