@@ -183,7 +183,8 @@ func (r *manifestResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 				Optional:    true,
 				ElementType: types.StringType,
 				Description: "Glob paths whose leaves are masked in `drift` regardless of `show_drift_values`. " +
-					"Supports `*` (one path segment) and `**` (zero or more segments). For example, " +
+					"Supports `*` (one path segment) and `**` (zero or more segments); a list index " +
+					"may be written as `0` or `[0]`. For example, " +
 					"`spec.template.spec.containers.*.env.*.value` or `**.password`.",
 			},
 			"drift_engine": schema.StringAttribute{

@@ -1,8 +1,12 @@
 package kubernetes
 
 import (
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
+
+	yamlWriter "sigs.k8s.io/yaml"
 )
 
 func TestRenderDrift_InSync(t *testing.T) {
@@ -213,6 +217,115 @@ func TestRenderDrift_IgnoreFields_Prefix(t *testing.T) {
 	})
 	if got != "" {
 		t.Fatalf("prefix ignore should suppress all children, got %q", got)
+	}
+}
+
+// Issue #418: v2 wrote list indices as `N`; v3 paths use `[N]`. Both
+// spellings must match, inside an element and at the element itself.
+func TestRenderDrift_IgnoreFields_ListIndex(t *testing.T) {
+	mk := func(image, arg string) map[string]interface{} {
+		return map[string]interface{}{
+			"spec": map[string]interface{}{
+				"containers": []interface{}{
+					map[string]interface{}{"name": "app", "image": image, "args": []interface{}{arg, "--keep"}},
+				},
+			},
+		}
+	}
+	desired, live := mk("nginx:1.27", "--a"), mk("nginx:1.28", "--b")
+	cases := []struct {
+		name   string
+		ignore []string
+		want   string // substring that must remain in the drift; "" means in sync
+	}{
+		{"v2 form inside element", []string{"spec.containers.0.image", "spec.containers.0.args"}, ""},
+		{"bracket form inside element", []string{"spec.containers.[0].image", "spec.containers.[0].args"}, ""},
+		{"v2 form at scalar element", []string{"spec.containers.0.image", "spec.containers.0.args.0"}, ""},
+		{"bracket form at scalar element", []string{"spec.containers.[0].image", "spec.containers.[0].args.[0]"}, ""},
+		{"whole element", []string{"spec.containers.0"}, ""},
+		{"mixed spellings", []string{"spec.containers.[0].image", "spec.containers.0.args.[0]"}, ""},
+		{"mixed spellings reversed", []string{"spec.containers.0.image", "spec.containers.[0].args.0"}, ""},
+		{"other index does not match", []string{"spec.containers.1.image", "spec.containers.0.args"}, "image"},
+		{"other scalar index does not match", []string{"spec.containers.0.image", "spec.containers.0.args.1"}, "args"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := RenderDrift(desired, live, DriftOptions{IgnoreFields: c.ignore})
+			if c.want == "" && got != "" {
+				t.Fatalf("ignore %v should suppress drift, got %q", c.ignore, got)
+			}
+			if c.want != "" && !strings.Contains(got, c.want) {
+				t.Fatalf("ignore %v should leave %q drifting, got %q", c.ignore, c.want, got)
+			}
+		})
+	}
+}
+
+// A bare `N` only stands for a list position: map keys "0" and "[0]" stay
+// distinct, and dotted map keys still match as one segment.
+func TestRenderDrift_IgnoreFields_MapKeysNotAliased(t *testing.T) {
+	desired := map[string]interface{}{
+		"data": map[string]interface{}{"0": "a", "[0]": "b", "x.y": "c"},
+	}
+	live := map[string]interface{}{
+		"data": map[string]interface{}{"0": "A", "[0]": "B", "x.y": "C"},
+	}
+	driftedKeys := func(ignore ...string) []string {
+		var tree struct{ Data map[string]interface{} }
+		got := RenderDrift(desired, live, DriftOptions{IgnoreFields: ignore})
+		if err := yamlWriter.Unmarshal([]byte(got), &tree); err != nil {
+			t.Fatalf("unmarshal drift %q: %v", got, err)
+		}
+		keys := make([]string, 0, len(tree.Data))
+		for k := range tree.Data {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	if got := driftedKeys("data.0", "data.x.y"); !reflect.DeepEqual(got, []string{"[0]"}) {
+		t.Fatalf("ignore data.0, data.x.y: drifted keys = %v, want [[0]]", got)
+	}
+	if got := driftedKeys("data.[0]"); !reflect.DeepEqual(got, []string{"0", "x.y"}) {
+		t.Fatalf("ignore data.[0]: drifted keys = %v, want [0 x.y]", got)
+	}
+}
+
+// A list of lists, and an element whose type changed, are skipped when
+// the entry names the element.
+func TestRenderDrift_IgnoreFields_ElementEdgeCases(t *testing.T) {
+	desired := map[string]interface{}{"m": []interface{}{[]interface{}{"a", "b"}, map[string]interface{}{"k": "v"}}}
+	live := map[string]interface{}{"m": []interface{}{[]interface{}{"a", "B"}, "scalar"}}
+	if got := RenderDrift(desired, live, DriftOptions{IgnoreFields: []string{"m.0.1", "m.[1]"}}); got != "" {
+		t.Fatalf("m.0.1 and m.[1] should suppress drift, got %q", got)
+	}
+	if got := RenderDrift(desired, live, DriftOptions{IgnoreFields: []string{"m.0.0", "m.1"}}); got == "" {
+		t.Fatalf("m.0.0 must not hide drift at m[0][1]")
+	}
+}
+
+// A bare mask index only stands for a list position, not map key "[0]".
+func TestRenderDrift_MaskPaths_MapKeyNotAliased(t *testing.T) {
+	desired := map[string]interface{}{"data": map[string]interface{}{"0": "secret-a", "[0]": "public-a"}}
+	live := map[string]interface{}{"data": map[string]interface{}{"0": "secret-b", "[0]": "public-b"}}
+	got := RenderDrift(desired, live, DriftOptions{MaskPaths: []string{"data.0"}, ShowMode: ShowFull})
+	if strings.Contains(got, "secret-") || !strings.Contains(got, "public-b") {
+		t.Fatalf("data.0 should mask key \"0\" only, got %q", got)
+	}
+}
+
+func TestRenderDrift_MaskPaths_BareIndex(t *testing.T) {
+	mk := func(v string) map[string]interface{} {
+		return map[string]interface{}{"spec": map[string]interface{}{
+			"containers": []interface{}{map[string]interface{}{"name": "app", "image": v}},
+		}}
+	}
+	got := RenderDrift(mk("before"), mk("after"), DriftOptions{
+		MaskPaths: []string{"spec.containers.0.image"},
+		ShowMode:  ShowFull,
+	})
+	if strings.Contains(got, "before") || !strings.Contains(got, "<drift sensitive>") {
+		t.Fatalf("bare index mask should hide the value, got %q", got)
 	}
 }
 
@@ -769,8 +882,8 @@ func TestRenderDrift_MaskUnderArrayIndex(t *testing.T) {
 			},
 		},
 	}
-	// Array indices in the path render as "[N]"; the glob must
-	// match the literal segment "[0]" or use `*` to skip it.
+	// Array indices in the path render as "[N]"; the glob matches them
+	// with `*`, a literal "[0]" or a bare "0".
 	got := RenderDrift(desired, live, DriftOptions{
 		MaskPaths: []string{"spec.containers.*.env.*.value"},
 		ShowMode:  ShowFull,
@@ -788,10 +901,10 @@ func TestRenderDrift_IgnoreSetMatches_EmptyPath(t *testing.T) {
 	// Otherwise a top-level RenderDrift call with `IgnoreFields =
 	// ["something"]` could short-circuit before walking children.
 	set := buildIgnoreSet([]string{"spec", "metadata"})
-	if set.matches(nil) {
+	if set.matches(nil, nil) {
 		t.Errorf("ignoreSet.matches(nil) should be false")
 	}
-	if set.matches([]string{}) {
+	if set.matches([]string{}, []string{}) {
 		t.Errorf("ignoreSet.matches(empty slice) should be false")
 	}
 }
@@ -824,9 +937,21 @@ func TestGlobMatch(t *testing.T) {
 		{[]string{"**", "password"}, []string{"spec", "password", "x"}, false},
 		{[]string{"a", "*", "c"}, []string{"a", "b", "c"}, true},
 		{[]string{"a", "*", "c"}, []string{"a", "c"}, false},
+		// "[N]" is a list index here (bare "N"); "[k]" stays a map key.
+		{[]string{"a", "0", "c"}, []string{"a", "[0]", "c"}, true},
+		{[]string{"a", "[0]", "c"}, []string{"a", "[0]", "c"}, true},
+		{[]string{"a", "1", "c"}, []string{"a", "[0]", "c"}, false},
+		{[]string{"a", "x", "c"}, []string{"a", "[x]", "c"}, false},
 	}
 	for _, c := range cases {
-		got := globMatch(c.pattern, c.path)
+		bare := make([]string, len(c.path))
+		for i, s := range c.path {
+			if n := strings.Trim(s, "[]"); n != s && strings.Trim(n, "0123456789") == "" {
+				s = n
+			}
+			bare[i] = s
+		}
+		got := globMatch(c.pattern, c.path, bare)
 		if got != c.want {
 			t.Errorf("globMatch(%v, %v) = %v, want %v", c.pattern, c.path, got, c.want)
 		}

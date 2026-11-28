@@ -304,7 +304,7 @@ func RenderDrift(desired, live map[string]interface{}, opts DriftOptions) string
 		flags.lastApplied = parseLastApplied(live)
 		flags.ownedAnnotations = lastAppliedAnnotations(flags.lastApplied)
 	}
-	tree, hasDrift := collectMapDrift(desired, live, nil, ignore, masks, opts.ShowMode, flags)
+	tree, hasDrift := collectMapDrift(desired, live, nil, nil, ignore, masks, opts.ShowMode, flags)
 	if !hasDrift {
 		return ""
 	}
@@ -320,8 +320,9 @@ func RenderDrift(desired, live map[string]interface{}, opts DriftOptions) string
 }
 
 // collectMapDrift walks a map pair and returns the drift subtree plus a
-// bool indicating whether anything drifted under this node.
-func collectMapDrift(desired, live map[string]interface{}, path []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) (map[string]interface{}, bool) {
+// bool indicating whether anything drifted under this node. bare is path
+// with list indices written as `N` instead of `[N]`, for ignore matching.
+func collectMapDrift(desired, live map[string]interface{}, path, bare []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) (map[string]interface{}, bool) {
 	result := map[string]interface{}{}
 	keys := make([]string, 0, len(desired))
 	for k := range desired {
@@ -331,7 +332,8 @@ func collectMapDrift(desired, live map[string]interface{}, path []string, ignore
 	any := false
 	for _, k := range keys {
 		childPath := append(path, k) //nolint:gocritic // intentional non-aliasing per recursion
-		if ignore.matches(childPath) {
+		childBare := append(bare, k) //nolint:gocritic // intentional non-aliasing per recursion
+		if ignore.matches(childPath, childBare) {
 			continue
 		}
 		dv := desired[k]
@@ -361,7 +363,7 @@ func collectMapDrift(desired, live map[string]interface{}, path []string, ignore
 			log.Printf("[TRACE] desired-only path (live lacks key): %s", strings.Join(childPath, "."))
 			continue
 		}
-		child, drifted := collectAnyDrift(dv, lv, childPath, ignore, masks, mode, flags)
+		child, drifted := collectAnyDrift(dv, lv, childPath, childBare, ignore, masks, mode, flags)
 		if drifted {
 			result[k] = child
 			any = true
@@ -371,7 +373,7 @@ func collectMapDrift(desired, live map[string]interface{}, path []string, ignore
 }
 
 // collectAnyDrift dispatches on the desired value's concrete type.
-func collectAnyDrift(desired, live interface{}, path []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) (interface{}, bool) {
+func collectAnyDrift(desired, live interface{}, path, bare []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) (interface{}, bool) {
 	// A YAML null against a live map or list (`annotations:` with no value)
 	// counts as absent only where the apply would leave live content alone.
 	if desired == nil && flags.nullAsAbsent {
@@ -392,30 +394,30 @@ func collectAnyDrift(desired, live interface{}, path []string, ignore ignoreSet,
 		l, _ := live.(map[string]interface{})
 		// If live is not a map, type mismatch == drift at this node.
 		if live != nil && l == nil {
-			return renderLeaf(d, live, path, masks, mode), true
+			return renderLeaf(d, live, path, bare, masks, mode), true
 		}
-		return collectMapDrift(d, l, path, ignore, masks, mode, flags)
+		return collectMapDrift(d, l, path, bare, ignore, masks, mode, flags)
 	case []interface{}:
 		l, ok := live.([]interface{})
 		if !ok {
 			if live == nil {
-				return renderLeaf(d, nil, path, masks, mode), true
+				return renderLeaf(d, nil, path, bare, masks, mode), true
 			}
-			return renderLeaf(d, live, path, masks, mode), true
+			return renderLeaf(d, live, path, bare, masks, mode), true
 		}
-		return collectSliceDrift(d, l, path, ignore, masks, mode, flags)
+		return collectSliceDrift(d, l, path, bare, ignore, masks, mode, flags)
 	default:
 		if leafEqual(desired, live) || (flags.quantities && quantityEqual(desired, live, path)) {
 			return nil, false
 		}
-		return renderLeaf(desired, live, path, masks, mode), true
+		return renderLeaf(desired, live, path, bare, masks, mode), true
 	}
 }
 
 // collectSliceDrift compares two []interface{} by index. Length mismatches
 // are reported with explicit <missing> entries for the trailing positions
 // on whichever side is shorter.
-func collectSliceDrift(desired, live []interface{}, path []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) ([]interface{}, bool) {
+func collectSliceDrift(desired, live []interface{}, path, bare []string, ignore ignoreSet, masks []maskGlob, mode ShowMode, flags walkFlags) ([]interface{}, bool) {
 	var out []interface{}
 	any := false
 	max := len(desired)
@@ -433,9 +435,13 @@ func collectSliceDrift(desired, live []interface{}, path []string, ignore ignore
 			l = live[i]
 		}
 		idxPath := append(path, fmt.Sprintf("[%d]", i)) //nolint:gocritic // intentional non-aliasing
+		idxBare := append(bare, strconv.Itoa(i))        //nolint:gocritic // intentional non-aliasing
+		if ignore.matches(idxPath, idxBare) {
+			continue
+		}
 		switch {
 		case hasD && hasL:
-			child, drifted := collectAnyDrift(d, l, idxPath, ignore, masks, mode, flags)
+			child, drifted := collectAnyDrift(d, l, idxPath, idxBare, ignore, masks, mode, flags)
 			if drifted {
 				out = append(out, wrapIndexedItem(i, child))
 				any = true
@@ -482,8 +488,8 @@ func wrapIndexedItem(idx int, child interface{}) interface{} {
 
 // renderLeaf produces the leaf representation for a drifted scalar / type
 // mismatch. masks and mode together control how visible the values are.
-func renderLeaf(desired, live interface{}, path []string, masks []maskGlob, mode ShowMode) interface{} {
-	if pathMasked(path, masks) {
+func renderLeaf(desired, live interface{}, path, bare []string, masks []maskGlob, mode ShowMode) interface{} {
+	if pathMasked(path, bare, masks) {
 		return sensitiveDriftMarker
 	}
 	switch mode {
@@ -655,14 +661,42 @@ func buildIgnoreSet(extra []string) ignoreSet {
 	return ignoreSet{prefixes: all}
 }
 
-func (s ignoreSet) matches(path []string) bool {
+// matches reports whether an entry names path or an ancestor. bare is path
+// with list indices as v2's `N`; either spelling is accepted per index.
+func (s ignoreSet) matches(path, bare []string) bool {
 	if len(path) == 0 {
 		return false
 	}
 	joined := strings.Join(path, ".")
 	for _, p := range s.prefixes {
-		if joined == p || strings.HasPrefix(joined, p+".") {
+		if joined == p || strings.HasPrefix(joined, p+".") || segmentPrefix(path, bare, p) {
 			return true
+		}
+	}
+	return false
+}
+
+// segmentPrefix consumes p one walked segment at a time, so a dotted map key
+// stays one segment. A key "x.1" next to list x still aliases x[1], as in v2.
+func segmentPrefix(path, bare []string, p string) bool {
+	rest := p
+	for i, seg := range path {
+		alts := []string{seg}
+		if bare[i] != seg {
+			alts = append(alts, bare[i])
+		}
+		matched := false
+		for _, a := range alts {
+			if rest == a {
+				return true
+			}
+			if strings.HasPrefix(rest, a+".") {
+				rest, matched = rest[len(a)+1:], true
+				break
+			}
+		}
+		if !matched {
+			return false
 		}
 	}
 	return false
@@ -726,9 +760,9 @@ func splitPath(p string) []string {
 	return strings.Split(p, ".")
 }
 
-func pathMasked(path []string, masks []maskGlob) bool {
+func pathMasked(path, bare []string, masks []maskGlob) bool {
 	for _, g := range masks {
-		if globMatch(g.segments, path) {
+		if globMatch(g.segments, path, bare) {
 			return true
 		}
 	}
@@ -738,8 +772,8 @@ func pathMasked(path []string, masks []maskGlob) bool {
 // globMatch implements pattern matching for the two metacharacters `*`
 // (matches exactly one path segment) and `**` (matches zero or more
 // segments). Array indices in paths arrive as "[N]" which is treated as
-// a single segment by the matcher.
-func globMatch(pattern, path []string) bool {
+// a single segment by the matcher; bare holds them as "N", also accepted.
+func globMatch(pattern, path, bare []string) bool {
 	pi, ti := 0, 0
 	starStar := -1
 	starStarTi := 0
@@ -756,7 +790,7 @@ func globMatch(pattern, path []string) bool {
 				ti++
 				continue
 			default:
-				if pattern[pi] == path[ti] {
+				if pattern[pi] == path[ti] || pattern[pi] == bare[ti] {
 					pi++
 					ti++
 					continue
