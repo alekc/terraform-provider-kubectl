@@ -722,6 +722,356 @@ func TestRenderDrift_LeafTypeMismatch_DesiredSliceLiveScalar(t *testing.T) {
 	}
 }
 
+func TestRenderDrift_MaskPaths_TypeMismatch(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		desired    map[string]interface{}
+		live       map[string]interface{}
+		opts       DriftOptions
+		wantMasked bool
+		leaks      []string
+	}{
+		{
+			name: "element map vs scalar with wildcard mask",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private", "replaced"},
+		},
+		{
+			name: "element map vs scalar with bracketed index mask",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.[0].token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private"},
+		},
+		{
+			name: "element map vs scalar with bare index mask",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.0.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private"},
+		},
+		{
+			name: "desired slice vs live scalar with bare index mask",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": "replaced",
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.0.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private", "replaced"},
+		},
+		{
+			name: "element map vs scalar with double-star mask",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"**.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private"},
+		},
+		{
+			name: "desired slice vs live scalar",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": "replaced",
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private", "replaced"},
+		},
+		{
+			name: "desired slice vs live nil",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": nil,
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private"},
+		},
+		{
+			name: "desired scalar vs live map inside slice",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private", "replaced"},
+		},
+		{
+			name: "desired nil vs live slice",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": nil,
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private"},
+		},
+		{
+			name: "desired map vs live slice",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"auth": map[string]interface{}{"token": "private"},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"auth": []interface{}{"fallback"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.auth.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private", "fallback"},
+		},
+		{
+			name: "desired slice vs live map",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"auth": []interface{}{"fallback"},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"auth": map[string]interface{}{"token": "private"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.auth.token"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"private", "fallback"},
+		},
+		{
+			name: "intermediate empty composite path matches mask",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": "replaced",
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"replaced"},
+		},
+		{
+			name: "deeply nested slices and maps",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"nested": []interface{}{
+						[]interface{}{map[string]interface{}{"secret": "s3cr3t"}},
+					},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"nested": "flat",
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.nested.*.*.secret"}, ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"s3cr3t", "flat"},
+		},
+		{
+			name: "secret built-in mask on type mismatch",
+			desired: map[string]interface{}{
+				"data": map[string]interface{}{"key": "c2VjcmV0"},
+			},
+			live: map[string]interface{}{
+				"data": "unexpected-scalar",
+			},
+			opts:       DriftOptions{Kind: "Secret", APIVersion: "v1", ShowMode: ShowFull},
+			wantMasked: true,
+			leaks:      []string{"c2VjcmV0", "unexpected-scalar"},
+		},
+		{
+			name: "hash mode masks composite with masked child",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowHash},
+			wantMasked: true,
+			leaks:      []string{"<was:"},
+		},
+		{
+			name: "none mode marks composite with masked child sensitive",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"token": "private"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowNone},
+			wantMasked: true,
+		},
+		{
+			name: "unmasked composite mismatch stays visible",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{map[string]interface{}{"name": "public"}},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"items": []interface{}{"replaced"},
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.items.*.token"}, ShowMode: ShowFull},
+			wantMasked: false,
+		},
+		{
+			name: "map key [0] not aliased to bare index 0 on type mismatch",
+			desired: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"data": map[string]interface{}{"[0]": "public"},
+				},
+			},
+			live: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"data": "replaced",
+				},
+			},
+			opts:       DriftOptions{MaskPaths: []string{"spec.data.0"}, ShowMode: ShowFull},
+			wantMasked: false,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := RenderDrift(c.desired, c.live, c.opts)
+			if got == "" {
+				t.Fatalf("expected non-empty drift")
+			}
+			if c.wantMasked {
+				if !strings.Contains(got, sensitiveDriftMarker) {
+					t.Fatalf("expected %q in output, got %q", sensitiveDriftMarker, got)
+				}
+				for _, leak := range c.leaks {
+					if strings.Contains(got, leak) {
+						t.Fatalf("sensitive value %q leaked in output: %q", leak, got)
+					}
+				}
+			} else {
+				if strings.Contains(got, sensitiveDriftMarker) {
+					t.Fatalf("unexpected sensitive mask in output: %q", got)
+				}
+				if !strings.Contains(got, "public") || !strings.Contains(got, "replaced") {
+					t.Fatalf("expected unmasked values in output, got %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestValueMasked_DoesNotAliasCallerPath(t *testing.T) {
+	pathBacking := []string{"spec", "items", "sentinel"}
+	bareBacking := []string{"spec", "items", "sentinel-bare"}
+	parentPath := pathBacking[:2]
+	parentBare := bareBacking[:2]
+	masks := buildMaskGlobs([]string{"spec.items.token"}, "", "")
+	val := map[string]interface{}{
+		"other": "v",
+		"a": map[string]interface{}{
+			"b": map[string]interface{}{
+				"c": map[string]interface{}{
+					"d": map[string]interface{}{
+						"e": "deep",
+					},
+				},
+			},
+		},
+	}
+	if valueMasked(val, parentPath, parentBare, masks) {
+		t.Fatalf("unexpected mask match")
+	}
+	if pathBacking[2] != "sentinel" {
+		t.Fatalf("valueMasked mutated caller path backing array: got %q", pathBacking[2])
+	}
+	if bareBacking[2] != "sentinel-bare" {
+		t.Fatalf("valueMasked mutated caller bare backing array: got %q", bareBacking[2])
+	}
+}
+
 // TestRenderDrift_LeafEqual_NilCases exercises the explicit nil
 // branches in leafEqual that the higher-level RenderDrift tests
 // don't reach naturally.
