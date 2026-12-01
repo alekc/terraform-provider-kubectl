@@ -17,6 +17,8 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
+// TestLegacyDuplicateKeyState reads and deletes a ConfigMap whose stored
+// body repeats a key, as provider 3.0.1 and earlier accepted.
 func TestLegacyDuplicateKeyState(t *testing.T) {
 	const body = `apiVersion: v1
 kind: ConfigMap
@@ -52,12 +54,45 @@ data:
 	result, err := ReadManifest(context.Background(), provider, ReadManifestOptions{YAMLBody: body})
 	require.NoError(t, err)
 	require.True(t, result.Found)
+	assert.True(t, result.DuplicateKeys, "the caller needs the flag to warn")
 	assert.Equal(t, "test-uid", result.LiveUID)
 	assert.Empty(t, result.Drift, "the last duplicate value must match the previously applied object")
 
 	err = DeleteManifest(context.Background(), provider, DeleteManifestOptions{YAMLBody: body})
 	require.NoError(t, err)
 	assert.Equal(t, []string{http.MethodGet, http.MethodDelete}, methods)
+}
+
+// TestObfuscateForLog_DuplicateKeySecret keeps the Delete / Apply debug log
+// masked for a Secret body that repeats a key.
+func TestObfuscateForLog_DuplicateKeySecret(t *testing.T) {
+	const body = "apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\nstringData:\n  password: old\n  password: supersecret\n"
+	out := obfuscateForLog(body, "", nil)
+	assert.NotContains(t, out, "supersecret")
+	assert.Contains(t, out, "(sensitive value)")
+}
+
+// TestApplyManifestDuplicateKeys checks that ApplyManifest only parses a
+// repeated mapping key when the caller opts in: strict mode fails at the
+// parse with a hint, opt-in mode gets past it (and fails later in the
+// rest client, never on the parse).
+func TestApplyManifestDuplicateKeys(t *testing.T) {
+	const body = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n  name: y\n"
+	_, err := ApplyManifest(context.Background(), nil, ApplyManifestOptions{YAMLBody: body})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already defined")
+	assert.Contains(t, err.Error(), "Remove the duplicate key")
+
+	discovery := &fakediscovery.FakeDiscovery{Fake: &clienttesting.Fake{}}
+	provider := &KubeProvider{RestConfig: rest.Config{Host: "http://127.0.0.1:1"}}
+	provider.discoveryOnce.Do(func() {
+		provider.discoveryClient = memory.NewMemCacheClient(discovery)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = ApplyManifest(ctx, provider, ApplyManifestOptions{YAMLBody: body, AllowDuplicateKeys: true})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "failed to parse kubernetes resource")
 }
 
 func TestReadManifestRejectsMalformedState(t *testing.T) {

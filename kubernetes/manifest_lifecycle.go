@@ -87,6 +87,10 @@ type ApplyManifestOptions struct {
 	MaskPaths []string
 	// DriftEngine selects the detection algorithm. Empty == client.
 	DriftEngine DriftEngine
+	// AllowDuplicateKeys parses YAMLBody with last-value-wins on a
+	// repeated mapping key. Set only when the body equals the one
+	// already in state, so new or edited bodies stay strict.
+	AllowDuplicateKeys bool
 }
 
 // ApplyManifestResult captures everything the caller needs to write back
@@ -183,9 +187,20 @@ func runWithApplyRetryPolicy(ctx context.Context, retryCount uint64, base backof
 // Errors are returned verbatim; the caller is responsible for wrapping
 // them in framework / SDK v2 diagnostics.
 func ApplyManifest(ctx context.Context, provider *KubeProvider, opts ApplyManifestOptions) (*ApplyManifestResult, error) {
-	manifest, err := yaml.ParseYAML(opts.YAMLBody)
+	parse := yaml.ParseYAML
+	if opts.AllowDuplicateKeys {
+		parse = func(body string) (*yaml.Manifest, error) {
+			m, _, parseErr := yaml.ParseYAMLFromState(body)
+			return m, parseErr
+		}
+	}
+	manifest, err := parse(opts.YAMLBody)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse kubernetes resource: %+v", err)
+		hint := ""
+		if yaml.IsDuplicateKeyError(err) {
+			hint = yaml.DuplicateKeyHint
+		}
+		return nil, fmt.Errorf("failed to parse kubernetes resource: %+v%s", err, hint)
 	}
 	if opts.OverrideNamespace != "" {
 		manifest.SetNamespace(opts.OverrideNamespace)
@@ -396,7 +411,10 @@ type ReadManifestOptions struct {
 type ReadManifestResult struct {
 	Found       bool
 	InvalidType bool // RestClientInvalidTypeError
-	LiveUID     string
+	// DuplicateKeys is true when the stored body repeats a mapping key
+	// and was read with last-value-wins (yaml.ParseYAMLFromState).
+	DuplicateKeys bool
+	LiveUID       string
 	// Drift is a human-readable YAML subtree of paths where desired
 	// differs from live. Empty string means in sync. Same rules as
 	// ApplyManifestResult.Drift.
@@ -407,7 +425,7 @@ type ReadManifestResult struct {
 // and returns the live UID and fingerprint. Not-found is signalled via
 // Found = false rather than an error so the caller can clear state cleanly.
 func ReadManifest(ctx context.Context, provider *KubeProvider, opts ReadManifestOptions) (*ReadManifestResult, error) {
-	manifest, err := yaml.ParseYAMLFromState(opts.YAMLBody)
+	manifest, duplicateKeys, err := yaml.ParseYAMLFromState(opts.YAMLBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse kubernetes resource: %+v", err)
 	}
@@ -423,7 +441,11 @@ func ReadManifest(ctx context.Context, provider *KubeProvider, opts ReadManifest
 		return nil, fmt.Errorf("failed to create kubernetes rest client for read of resource: %+v", restClient.Error)
 	}
 
-	return readManifestUsingClient(ctx, restClient.ResourceInterface, manifest, opts.IgnoreFields, opts.MaskPaths, opts.ShowDriftValues, opts.DriftEngine, opts.FieldManager, opts.ForceConflicts, opts.ServerSideApply)
+	result, err := readManifestUsingClient(ctx, restClient.ResourceInterface, manifest, opts.IgnoreFields, opts.MaskPaths, opts.ShowDriftValues, opts.DriftEngine, opts.FieldManager, opts.ForceConflicts, opts.ServerSideApply)
+	if result != nil {
+		result.DuplicateKeys = duplicateKeys
+	}
+	return result, err
 }
 
 // readManifestUsingClient is the inner Read used both by ReadManifest and
@@ -612,6 +634,23 @@ func BuildObfuscatedYAML(yamlBody, overrideNamespace string, sensitiveFields []s
 	if err != nil {
 		return "", err
 	}
+	return obfuscateManifest(obfuscated, overrideNamespace, sensitiveFields)
+}
+
+// BuildObfuscatedYAMLFromState is BuildObfuscatedYAML for a body an earlier
+// provider version accepted: duplicate mapping keys are tolerated, last
+// value wins (yaml.ParseYAMLFromState).
+func BuildObfuscatedYAMLFromState(yamlBody, overrideNamespace string, sensitiveFields []string) (string, error) {
+	obfuscated, _, err := yaml.ParseYAMLFromState(yamlBody)
+	if err != nil {
+		return "", err
+	}
+	return obfuscateManifest(obfuscated, overrideNamespace, sensitiveFields)
+}
+
+// obfuscateManifest masks sensitiveFields on an already parsed manifest and
+// serialises it; the shared tail of the two BuildObfuscatedYAML variants.
+func obfuscateManifest(obfuscated *yaml.Manifest, overrideNamespace string, sensitiveFields []string) (string, error) {
 	if obfuscated.Raw.Object == nil {
 		obfuscated.Raw.Object = make(map[string]interface{})
 	}
@@ -676,13 +715,13 @@ func NormalizeSensitiveFields(s []string) []string {
 
 // obfuscateForLog returns the manifest YAML with sensitive fields
 // masked, suitable for inclusion in [DEBUG] log output. Fails closed:
-// if BuildObfuscatedYAML errors (malformed YAML, invalid sensitive
+// if BuildObfuscatedYAMLFromState errors (malformed YAML, invalid sensitive
 // field path) the raw body is suppressed and a placeholder is
 // returned, so secret material never reaches the log even when the
 // caller's sensitive_fields config is wrong.
 //
 // The wrapped error is deliberately NOT included in the returned
-// string. BuildObfuscatedYAML surfaces errors from the k8s
+// string. The obfuscation helper surfaces errors from the k8s
 // nested-field machinery, which embed the offending value verbatim
 // ("supersecret is of the type string, expected ..."); echoing the
 // error into the log would defeat the obfuscation. Operators can
@@ -690,7 +729,7 @@ func NormalizeSensitiveFields(s []string) []string {
 // helper runs against yaml_body_parsed and the error surfaces as a
 // regular (non-secret) plan diagnostic.
 func obfuscateForLog(yamlBody, overrideNamespace string, sensitiveFields []string) string {
-	out, err := BuildObfuscatedYAML(yamlBody, overrideNamespace, sensitiveFields)
+	out, err := BuildObfuscatedYAMLFromState(yamlBody, overrideNamespace, sensitiveFields)
 	if err != nil {
 		return "(yaml obfuscation failed; body suppressed)"
 	}
@@ -719,7 +758,7 @@ func DeleteManifest(ctx context.Context, provider *KubeProvider, opts DeleteMani
 	if opts.ApplyOnly {
 		return nil
 	}
-	manifest, err := yaml.ParseYAMLFromState(opts.YAMLBody)
+	manifest, _, err := yaml.ParseYAMLFromState(opts.YAMLBody)
 	if err != nil {
 		return fmt.Errorf("failed to parse kubernetes resource: %+v", err)
 	}
