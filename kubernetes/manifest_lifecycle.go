@@ -407,7 +407,7 @@ type ReadManifestResult struct {
 // and returns the live UID and fingerprint. Not-found is signalled via
 // Found = false rather than an error so the caller can clear state cleanly.
 func ReadManifest(ctx context.Context, provider *KubeProvider, opts ReadManifestOptions) (*ReadManifestResult, error) {
-	manifest, err := yaml.ParseYAML(opts.YAMLBody)
+	manifest, err := yaml.ParseYAMLFromState(opts.YAMLBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse kubernetes resource: %+v", err)
 	}
@@ -719,7 +719,7 @@ func DeleteManifest(ctx context.Context, provider *KubeProvider, opts DeleteMani
 	if opts.ApplyOnly {
 		return nil
 	}
-	manifest, err := yaml.ParseYAML(opts.YAMLBody)
+	manifest, err := yaml.ParseYAMLFromState(opts.YAMLBody)
 	if err != nil {
 		return fmt.Errorf("failed to parse kubernetes resource: %+v", err)
 	}
