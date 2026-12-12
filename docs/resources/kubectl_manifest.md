@@ -85,7 +85,7 @@ YAML
 
 ## Argument Reference
 
-* `yaml_body` - Required. YAML to apply to kubernetes.
+* `yaml_body` - Required. YAML to apply to kubernetes. A mapping key repeated in the same mapping is invalid YAML and is rejected, except in a body that is unchanged since the last apply: provider versions before 3.0.2 accepted it, so that body is still used (the last value wins) and a warning asks you to remove the duplicate. Replacing the resource (`-replace`, `force_new`) needs the duplicate removed first.
 * `sensitive_fields` - Optional. List of fields (dot-syntax) which are sensitive and should be obfuscated in output. Defaults to `["data"]` for Secrets.
 * `force_new` - Optional. Forces delete & create of resources if the `yaml_body` changes. Default `false`.
 * `upgrade_api_version` - Optional. When `true`, changing the `apiVersion` in `yaml_body` will update the resource in-place rather than forcing a delete and recreate. This leverages Kubernetes' ability to represent the same object across multiple API versions. Default `false`.

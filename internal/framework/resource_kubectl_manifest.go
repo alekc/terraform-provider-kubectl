@@ -632,10 +632,26 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 
+	if result.DuplicateKeys {
+		resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
+			duplicateKeysSummary, duplicateKeysDetail)
+	}
+
 	data.LiveUID = types.StringValue(result.LiveUID)
 	data.Drift = types.StringValue(result.Drift)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
+
+// duplicateKeysSummary is one summary for Read and ModifyPlan so Terraform
+// groups their warnings for a resource into a single entry.
+const duplicateKeysSummary = "kubectl_manifest: duplicate mapping keys in yaml_body"
+
+// duplicateKeysDetail is the text of the warning raised for a yaml_body that
+// repeats a mapping key.
+const duplicateKeysDetail = "yaml_body repeats a mapping key, which is invalid YAML. " +
+	"Provider versions before 3.0.2 accepted it and the last value won; " +
+	"that value is still used here. Remove the duplicate key from the " +
+	"manifest so a future version does not reject it."
 
 // Update reapplies the manifest in place. The shared kubernetes.ApplyManifest
 // helper is idempotent, so Create and Update share the same code path; the
@@ -688,6 +704,9 @@ func (r *manifestResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.Append(resp.State.Set(ctx, &priorData)...)
 		return
 	}
+	// An unchanged body that state already holds may carry a duplicate key
+	// ModifyPlan let through; an edited body must be valid.
+	opts.AllowDuplicateKeys = data.YAMLBody.ValueString() == priorData.YAMLBody.ValueString()
 
 	result, applyErr := kubernetes.ApplyManifest(ctx, provider, opts)
 	if applyErr != nil {
@@ -838,12 +857,42 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
-	parsed, err := yaml.ParseYAML(plan.YAMLBody.ValueString())
+	hasState := !req.State.Raw.IsNull()
+	var state manifestResourceModel
+	if hasState {
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
+	// A body identical to the one in state was accepted by an earlier
+	// version, so a repeated mapping key is tolerated (last value wins)
+	// with a warning. New or edited bodies are parsed strictly.
+	body := plan.YAMLBody.ValueString()
+	var (
+		parsed *yaml.Manifest
+		err    error
+	)
+	if hasState && state.YAMLBody.ValueString() == body {
+		var duplicateKeys bool
+		parsed, duplicateKeys, err = yaml.ParseYAMLFromState(body)
+		if duplicateKeys {
+			resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
+				duplicateKeysSummary, duplicateKeysDetail)
+		}
+	} else {
+		parsed, err = yaml.ParseYAML(body)
+	}
 	if err != nil {
+		detail := err.Error()
+		if yaml.IsDuplicateKeyError(err) {
+			detail += yaml.DuplicateKeyHint
+		}
 		resp.Diagnostics.AddAttributeError(
 			path.Root("yaml_body"),
 			"kubectl_manifest plan: failed to parse yaml_body",
-			err.Error(),
+			detail,
 		)
 		return
 	}
@@ -871,13 +920,7 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
-	if !req.State.Raw.IsNull() {
-		var state manifestResourceModel
-		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-
+	if hasState {
 		if !plan.UpgradeAPIVersion.ValueBool() && state.APIVersion.ValueString() != parsed.GetAPIVersion() {
 			resp.RequiresReplace = append(resp.RequiresReplace, path.Root("api_version"))
 		}
@@ -949,7 +992,9 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
-	obfuscated, obfErr := kubernetes.BuildObfuscatedYAML(plan.YAMLBody.ValueString(), overrideNs, sensitiveFields)
+	// The parse above already rejected a repeated key in a new or edited
+	// body, so the tolerant variant only ever sees an unchanged one.
+	obfuscated, obfErr := kubernetes.BuildObfuscatedYAMLFromState(plan.YAMLBody.ValueString(), overrideNs, sensitiveFields)
 	if obfErr != nil {
 		resp.Diagnostics.AddError(
 			"kubectl_manifest plan: failed to obfuscate yaml_body",
