@@ -95,7 +95,11 @@ func (p *KubeProvider) ToRawKubeConfigLoader() clientcmd.ClientConfig {
 // returned config before building each client, so sharing one pointer lets
 // concurrent applies send requests to each other's API group.
 func (p *KubeProvider) ToRESTConfig() (*restclient.Config, error) {
-	return restclient.CopyConfig(&p.RestConfig), nil
+	cfg := p.RestConfig
+	if cfg.ExecProvider != nil {
+		cfg.ExecProvider = cfg.ExecProvider.DeepCopy()
+	}
+	return &cfg, nil
 }
 
 // ToDiscoveryClient returns the provider's shared cached discovery client,

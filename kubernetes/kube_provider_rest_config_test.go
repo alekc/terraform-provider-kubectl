@@ -10,15 +10,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mitchellh/go-homedir"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	restclient "k8s.io/client-go/rest"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 // TestKubeProvider_ToRESTConfigReturnsCopy checks that a caller can change the
 // returned config, as cli-runtime does, without affecting the provider or
 // another caller.
 func TestKubeProvider_ToRESTConfigReturnsCopy(t *testing.T) {
-	p := &KubeProvider{RestConfig: restclient.Config{Host: "https://example.invalid"}}
+	p := &KubeProvider{RestConfig: restclient.Config{
+		Host: "https://example.invalid",
+		ExecProvider: &clientcmdapi.ExecConfig{
+			Command: "get-token",
+			Config:  &runtime.Unknown{Raw: []byte(`{"audience":"test"}`)},
+		},
+	}}
 
 	first, err := p.ToRESTConfig()
 	if err != nil {
@@ -31,6 +40,7 @@ func TestKubeProvider_ToRESTConfigReturnsCopy(t *testing.T) {
 
 	first.APIPath = "/apis"
 	first.GroupVersion = &schema.GroupVersion{Group: "cert-manager.io", Version: "v1"}
+	first.ExecProvider.Config = nil
 
 	for name, cfg := range map[string]*restclient.Config{"provider": &p.RestConfig, "second caller": second} {
 		if cfg.APIPath != "" || cfg.GroupVersion != nil {
@@ -39,6 +49,9 @@ func TestKubeProvider_ToRESTConfigReturnsCopy(t *testing.T) {
 		if cfg.Host != "https://example.invalid" {
 			t.Errorf("%s config has Host %q", name, cfg.Host)
 		}
+		if cfg.ExecProvider == nil || cfg.ExecProvider.Config == nil {
+			t.Errorf("%s config lost its ExecProvider cluster config", name)
+		}
 	}
 }
 
@@ -46,7 +59,13 @@ func TestKubeProvider_ToRESTConfigReturnsCopy(t *testing.T) {
 // objects in parallel through one provider, and checks that every PATCH goes to
 // the API group in its manifest.
 func TestApplyManifest_ConcurrentAPIGroups(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // isolate the on-disk discovery cache
+	// Isolate the on-disk discovery cache. go-homedir caches the home directory
+	// for the whole process, so reset it for the override to take effect.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	homedir.Reset()
+	t.Cleanup(homedir.Reset)
 
 	const (
 		pvcPath  = "/api/v1/namespaces/ns/persistentvolumeclaims/data"
