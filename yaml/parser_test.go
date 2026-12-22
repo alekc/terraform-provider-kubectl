@@ -104,10 +104,12 @@ data:
 	t.Run("a repeated merge key is combined, not removed", func(t *testing.T) {
 		head := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" +
 			"a: &a\n  k: a\n  onlyA: 1\nb: &b\n  k: b\n  onlyB: 2\ndata:\n"
-		legacy, problems, err := ParseYAMLFromState(head + "  <<: *a\n  <<: *b\n")
+		legacy, problems, err := ParseYAMLFromState(head + "  <<: *a\n  k: explicit\n  <<: *b\n")
 		require.NoError(t, err)
 		require.Len(t, problems, 1)
 		assert.Contains(t, problems[0], "combine them into one list with this one first")
+		assert.Contains(t, problems[0], "update or remove that key")
+		assert.Equal(t, "b", legacy.Raw.Object["data"].(map[string]interface{})["k"])
 
 		// Following that advice gives the same data under the strict parser.
 		combined, err := ParseYAML(head + "  <<: [*b, *a]\n")

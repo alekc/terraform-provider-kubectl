@@ -20,8 +20,8 @@ const DuplicateKeyHint = "\n\nProvider versions before 3.0.2 accepted a repeated
 	"repeated \"<<\" keys into one list."
 
 // IsDuplicateKeyError reports whether err is a yaml.v3 error made only of
-// duplicate mapping key complaints, the one failure yaml.v2 (provider 3.0.1
-// and earlier) did not raise.
+// duplicate mapping key complaints, which yaml.v2 (provider 3.0.1 and
+// earlier) did not raise.
 func IsDuplicateKeyError(err error) bool {
 	var typeErr *yamlParser.TypeError
 	if !errors.As(err, &typeErr) || len(typeErr.Errors) == 0 {
@@ -124,7 +124,8 @@ func duplicateKeys(body string) []string {
 					if kj.Tag == mergeTag {
 						// yaml.v2 applies every merge, so removing one loses keys.
 						found = append(found, fmt.Sprintf("line %d: \"<<\" already used at line %d; both apply, "+
-							"so combine them into one list with this one first", kj.Line, ki.Line))
+							"so combine them into one list with this one first. A key set above line %d that this merge "+
+							"also has took the merged value, so update or remove that key", kj.Line, ki.Line, kj.Line))
 					} else {
 						found = append(found, fmt.Sprintf("line %d: mapping key %#v already defined at line %d", kj.Line, kj.Value, ki.Line))
 					}

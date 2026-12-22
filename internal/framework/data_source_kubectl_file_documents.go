@@ -79,7 +79,7 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 	content := data.Content.ValueString()
 	documents, err := yaml.SplitMultiDocumentYAML(content)
 	if err != nil {
-		resp.Diagnostics.AddError("kubectl_file_documents: failed to split multi-document YAML", yaml.ParseErrorDetail(err))
+		resp.Diagnostics.AddError("kubectl_file_documents: failed to split multi-document YAML", err.Error())
 		return
 	}
 
@@ -87,7 +87,7 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 	for _, doc := range documents {
 		manifest, problems, err := yaml.ParseYAMLFromState(doc)
 		if err != nil {
-			resp.Diagnostics.AddError("kubectl_file_documents: failed to parse YAML manifest", yaml.ParseErrorDetail(err))
+			resp.Diagnostics.AddError("kubectl_file_documents: failed to parse YAML manifest", err.Error())
 			return
 		}
 		if len(problems) > 0 {
@@ -126,10 +126,10 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 
 // legacyDocumentDetail is the warning text of both document data sources for
 // a document only provider versions before 3.0.2 accepted.
-func legacyDocumentDetail(selfLink string, problems []string) string {
+func legacyDocumentDetail(document string, problems []string) string {
 	return fmt.Sprintf("Provider versions before 3.0.2 accepted %s and it is still "+
 		"read the way they did, so the last value of a repeated key wins. A new "+
 		"kubectl_manifest that uses the raw document is rejected. Fix the "+
 		"following, with lines counted from the start of the document:\n\n%s",
-		selfLink, strings.Join(problems, "\n"))
+		document, strings.Join(problems, "\n"))
 }

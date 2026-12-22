@@ -28,9 +28,10 @@ func TestDocumentDataSources_LegacyDocument(t *testing.T) {
 		ds        datasource.DataSource
 		attribute string
 		value     string
+		source    string
 	}{
-		"file": {NewFileDocumentsDataSource(), "content", content},
-		"path": {NewPathDocumentsDataSource(), "pattern", file},
+		"file": {NewFileDocumentsDataSource(), "content", content, "x"},
+		"path": {NewPathDocumentsDataSource(), "pattern", file, file},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -53,8 +54,8 @@ func TestDocumentDataSources_LegacyDocument(t *testing.T) {
 				t.Fatalf("want one warning and no error, got %+v", resp.Diagnostics)
 			}
 			detail := resp.Diagnostics.Warnings()[0].Detail()
-			if !strings.Contains(detail, `mapping key "tags" already defined at line 6`) {
-				t.Errorf("warning does not name the repeated key: %s", detail)
+			if !strings.Contains(detail, `mapping key "tags" already defined at line 6`) || !strings.Contains(detail, tc.source) {
+				t.Errorf("warning does not name the repeated key and its source: %s", detail)
 			}
 			var manifests types.Map
 			resp.Diagnostics.Append(resp.State.GetAttribute(ctx, path.Root("manifests"), &manifests)...)

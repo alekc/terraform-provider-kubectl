@@ -43,8 +43,7 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 		// as earlier versions did; the caller's parse reports any problems
 		rawYamlParsed, _, err := decodeLegacy(document)
 		if err != nil {
-			// No document text: it can hold rendered sensitive_vars. %w keeps
-			// the error typed for ParseErrorDetail's hint.
+			// No document text: it can hold rendered sensitive_vars.
 			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, err)
 		}
 

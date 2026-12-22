@@ -147,6 +147,7 @@ func (d *pathDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 	sort.Strings(items)
 
 	allDocuments := []string{}
+	var sources []string // the file each document came from
 	for _, item := range items {
 		content, err := os.ReadFile(item)
 		if err != nil {
@@ -173,23 +174,26 @@ func (d *pathDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 		if err != nil {
 			resp.Diagnostics.AddError(
 				"kubectl_path_documents: failed to split multi-document YAML",
-				fmt.Sprintf("%s: %s", item, yaml.ParseErrorDetail(err)),
+				fmt.Sprintf("%s: %s", item, err),
 			)
 			return
 		}
 		allDocuments = append(allDocuments, documents...)
+		for range documents {
+			sources = append(sources, item)
+		}
 	}
 
 	manifests := map[string]string{}
-	for _, doc := range allDocuments {
+	for i, doc := range allDocuments {
 		manifest, problems, err := yaml.ParseYAMLFromState(doc)
 		if err != nil {
-			resp.Diagnostics.AddError("kubectl_path_documents: failed to parse YAML manifest", yaml.ParseErrorDetail(err))
+			resp.Diagnostics.AddError("kubectl_path_documents: failed to parse YAML manifest", err.Error())
 			return
 		}
 		if len(problems) > 0 {
 			resp.Diagnostics.AddWarning("kubectl_path_documents: document is not valid for the current YAML parser",
-				legacyDocumentDetail(manifest.GetSelfLink(), problems))
+				legacyDocumentDetail(fmt.Sprintf("%s in %s", manifest.GetSelfLink(), sources[i]), problems))
 		}
 		parsed, err := manifest.AsYAML()
 		if err != nil {

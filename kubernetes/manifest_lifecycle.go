@@ -87,8 +87,8 @@ type ApplyManifestOptions struct {
 	MaskPaths []string
 	// DriftEngine selects the detection algorithm. Empty == client.
 	DriftEngine DriftEngine
-	// AllowDuplicateKeys parses YAMLBody with last-value-wins on a
-	// repeated mapping key. Set only when the body equals the one
+	// AllowDuplicateKeys parses YAMLBody as versions before 3.0.2 did: the
+	// last value of a repeated mapping key wins, for example. Set only when the body equals the one
 	// already in state, so new or edited bodies stay strict.
 	AllowDuplicateKeys bool
 }
@@ -407,8 +407,8 @@ type ReadManifestOptions struct {
 type ReadManifestResult struct {
 	Found       bool
 	InvalidType bool // RestClientInvalidTypeError
-	// DuplicateKeys lists the mapping keys the stored body repeats, read
-	// with last-value-wins (yaml.ParseYAMLFromState); empty when none.
+	// DuplicateKeys lists what the strict parser rejects in the stored body,
+	// mostly repeated keys (yaml.ParseYAMLFromState); empty when nothing.
 	DuplicateKeys []string
 	LiveUID       string
 	// Drift is a human-readable YAML subtree of paths where desired
@@ -634,8 +634,8 @@ func BuildObfuscatedYAML(yamlBody, overrideNamespace string, sensitiveFields []s
 }
 
 // BuildObfuscatedYAMLFromState is BuildObfuscatedYAML for a body an earlier
-// provider version accepted: duplicate mapping keys are tolerated, last
-// value wins (yaml.ParseYAMLFromState).
+// provider version accepted, decoded the way it did
+// (yaml.ParseYAMLFromState).
 func BuildObfuscatedYAMLFromState(yamlBody, overrideNamespace string, sensitiveFields []string) (string, error) {
 	obfuscated, _, err := yaml.ParseYAMLFromState(yamlBody)
 	if err != nil {
