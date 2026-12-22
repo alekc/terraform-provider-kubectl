@@ -31,16 +31,22 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 
 	scanner.Split(splitYAMLDocument)
 
-	for index := 1; scanner.Scan(); index++ {
+	index := 0
+	for first := true; scanner.Scan(); first = false {
 		document := strings.TrimSpace(scanner.Text())
+		// Text before the first separator is not a document if it is blank
+		// or only comments.
+		if !first || !isPreamble(document) {
+			index++
+		}
 
 		// attempt to parse the document as yaml
 		rawYamlParsed := &map[string]interface{}{}
 		err := yamlParser.Unmarshal([]byte(document), rawYamlParsed)
 		if err != nil {
 			// No document text: it can hold rendered sensitive_vars. %w keeps
-			// the yaml.v3 error typed for ParseErrorDetail's hint.
-			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, err)
+			// the error typed for ParseErrorDetail's hint.
+			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, redactError(err))
 		}
 
 		// skip empty yaml documents
@@ -53,6 +59,17 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 	}
 
 	return documents, nil
+}
+
+// isPreamble reports whether text has no YAML content at all.
+func isPreamble(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			return false
+		}
+	}
+	return true
 }
 
 const yamlSeparator = "\n---"

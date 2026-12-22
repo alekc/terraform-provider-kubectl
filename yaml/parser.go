@@ -62,7 +62,7 @@ func ParseYAMLFromState(body string) (*Manifest, []string, error) {
 	// Return the tolerant decode's own error, not the duplicate-key one: it
 	// is what the user hits next, and the hint would blame the wrong thing.
 	if legacyErr := yamlLegacy.Unmarshal([]byte(body), &raw); legacyErr != nil {
-		return nil, nil, legacyErr
+		return nil, nil, redactError(legacyErr)
 	}
 	manifest, buildErr := newManifest(raw)
 	if buildErr != nil {
@@ -129,7 +129,7 @@ func ParseYAML(yaml string) (*Manifest, error) {
 	rawYamlParsed := &map[string]interface{}{}
 	err := yamlParser.Unmarshal([]byte(yaml), rawYamlParsed)
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 	return newManifest(*rawYamlParsed)
 }
@@ -144,7 +144,7 @@ func newManifest(raw map[string]interface{}) (*Manifest, error) {
 	unstruct := meta_v1_unstruct.Unstructured{}
 	err = unstruct.UnmarshalJSON(rawJSON)
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 
 	manifest := &Manifest{
