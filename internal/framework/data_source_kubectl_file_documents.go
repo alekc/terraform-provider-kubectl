@@ -86,7 +86,7 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 	for _, doc := range documents {
 		manifest, err := yaml.ParseYAML(doc)
 		if err != nil {
-			resp.Diagnostics.AddError("kubectl_file_documents: failed to parse YAML manifest", err.Error())
+			resp.Diagnostics.AddError("kubectl_file_documents: failed to parse YAML manifest", yaml.ParseErrorDetail(err))
 			return
 		}
 		parsed, err := manifest.AsYAML()

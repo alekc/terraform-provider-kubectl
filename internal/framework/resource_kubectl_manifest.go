@@ -632,9 +632,9 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 
-	if result.DuplicateKeys {
+	if len(result.DuplicateKeys) > 0 {
 		resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
-			duplicateKeysSummary, duplicateKeysDetail)
+			duplicateKeysSummary, duplicateKeysDetail(result.DuplicateKeys))
 	}
 
 	data.LiveUID = types.StringValue(result.LiveUID)
@@ -646,16 +646,19 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 // groups their warnings for a resource into a single entry.
 const duplicateKeysSummary = "kubectl_manifest: duplicate mapping keys in yaml_body"
 
-// duplicateKeysDetail is the text of the warning raised for a yaml_body that
-// repeats a mapping key.
-const duplicateKeysDetail = "yaml_body repeats a mapping key, which is invalid YAML. " +
-	"Provider versions before 3.0.2 accepted it and the last value won; " +
-	"that value is still used here. Remove the duplicate key from the " +
-	"manifest so a future version does not reject it."
+// duplicateKeysDetail is the warning text for a yaml_body that repeats a
+// mapping key; duplicates are yaml.v3's per-key messages with line numbers.
+func duplicateKeysDetail(duplicates []string) string {
+	return "yaml_body repeats a mapping key, which is invalid YAML. " +
+		"Provider versions before 3.0.2 accepted it and the last value won; " +
+		"that value is still used here. Remove the duplicate key from the " +
+		"manifest so a future version does not reject it:\n\n" +
+		strings.Join(duplicates, "\n")
+}
 
-// Update reapplies the manifest in place. The shared kubernetes.ApplyManifest
-// helper is idempotent, so Create and Update share the same code path; the
-// only difference is which framework request type the plan arrives on.
+// Update reapplies the manifest in place through the same idempotent
+// kubernetes.ApplyManifest helper as Create, but restores prior state on
+// error and tolerates a repeated key in a body unchanged since state.
 //
 // On any error before or during the apply, the prior state captured from
 // req.State is restored verbatim to resp.State. Without this, a failed
@@ -875,11 +878,11 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		err    error
 	)
 	if hasState && state.YAMLBody.ValueString() == body {
-		var duplicateKeys bool
-		parsed, duplicateKeys, err = yaml.ParseYAMLFromState(body)
-		if duplicateKeys {
+		var duplicates []string
+		parsed, duplicates, err = yaml.ParseYAMLFromState(body)
+		if len(duplicates) > 0 {
 			resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
-				duplicateKeysSummary, duplicateKeysDetail)
+				duplicateKeysSummary, duplicateKeysDetail(duplicates))
 		}
 	} else {
 		parsed, err = yaml.ParseYAML(body)

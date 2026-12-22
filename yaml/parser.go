@@ -3,6 +3,7 @@ package yaml
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 
@@ -33,29 +34,67 @@ func IsDuplicateKeyError(err error) bool {
 	return true
 }
 
+// ParseErrorDetail is err's text plus DuplicateKeyHint when the only problem
+// is a repeated mapping key.
+func ParseErrorDetail(err error) string {
+	if IsDuplicateKeyError(err) {
+		return err.Error() + DuplicateKeyHint
+	}
+	return err.Error()
+}
+
 // ParseYAMLFromState is ParseYAML for a body that an earlier provider
-// version already accepted. A duplicate mapping key is tolerated with the
-// last value winning, as yaml.v2 did, and reported through the bool so the
-// caller can warn. Any other error is returned unchanged.
-func ParseYAMLFromState(body string) (*Manifest, bool, error) {
+// version already accepted. A repeated mapping key is decoded as yaml.v2
+// did (last value wins) and its yaml.v3 messages are returned for a warning.
+func ParseYAMLFromState(body string) (*Manifest, []string, error) {
 	manifest, err := ParseYAML(body)
 	if err == nil {
-		return manifest, false, nil
+		return manifest, nil, nil
 	}
-	if !IsDuplicateKeyError(err) {
-		return nil, false, err
+	duplicates := duplicateKeys(body)
+	if len(duplicates) == 0 {
+		return nil, nil, err
 	}
 	raw := map[string]interface{}{}
 	// Return the tolerant decode's own error, not the duplicate-key one: it
 	// is what the user hits next, and the hint would blame the wrong thing.
 	if legacyErr := yamlLegacy.Unmarshal([]byte(body), &raw); legacyErr != nil {
-		return nil, false, legacyErr
+		return nil, nil, legacyErr
 	}
 	manifest, buildErr := newManifest(raw)
 	if buildErr != nil {
-		return nil, false, buildErr
+		return nil, nil, buildErr
 	}
-	return manifest, true, nil
+	return manifest, duplicates, nil
+}
+
+// duplicateKeys lists repeated mapping keys in yaml.v3's wording. It walks
+// the node tree, so a tag error that aborts a decode (`!!bool yes`, which
+// yaml.v2 accepted) cannot hide them.
+func duplicateKeys(body string) []string {
+	var root yamlParser.Node
+	if yamlParser.Unmarshal([]byte(body), &root) != nil {
+		return nil
+	}
+	var found []string
+	var walk func(n *yamlParser.Node)
+	walk = func(n *yamlParser.Node) {
+		if n.Kind == yamlParser.MappingNode {
+			for i := 0; i < len(n.Content); i += 2 {
+				for j := i + 2; j < len(n.Content); j += 2 {
+					ki, kj := n.Content[i], n.Content[j]
+					if ki.Kind == kj.Kind && ki.Value == kj.Value {
+						found = append(found, fmt.Sprintf("line %d: mapping key %#v already defined at line %d", kj.Line, kj.Value, ki.Line))
+					}
+				}
+			}
+		}
+		for _, child := range n.Content {
+			walk(child)
+		}
+	}
+	walk(&root)
+	return found
 }
 
 // ParseYAML parses a yaml string into a Manifest.
@@ -90,6 +129,7 @@ func newManifest(raw map[string]interface{}) (*Manifest, error) {
 		Raw: &unstruct,
 	}
 
-	log.Printf("[DEBUG] %s Unstructed YAML: %+v\n", manifest, manifest.Raw.UnstructuredContent())
+	// Identity only: the content can hold Secret values.
+	log.Printf("[DEBUG] parsed YAML manifest %s %s\n", unstruct.GroupVersionKind(), manifest)
 	return manifest, nil
 }

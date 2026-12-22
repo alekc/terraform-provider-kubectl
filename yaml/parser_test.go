@@ -27,7 +27,10 @@ data:
 
 		manifest, duplicateKeys, err := ParseYAMLFromState(body)
 		require.NoError(t, err)
-		assert.True(t, duplicateKeys)
+		assert.Equal(t, []string{
+			`line 5: mapping key "name" already defined at line 4`,
+			`line 9: mapping key "tags" already defined at line 8`,
+		}, duplicateKeys)
 		assert.Equal(t, "example", manifest.GetName())
 		assert.Equal(t, map[string]interface{}{
 			"values": map[string]interface{}{"tags": "second"},
@@ -38,7 +41,7 @@ data:
 	t.Run("valid state keeps YAML v3 semantics and reports no duplicate", func(t *testing.T) {
 		manifest, duplicateKeys, err := ParseYAMLFromState("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\ndata:\n  value: yes\n")
 		require.NoError(t, err)
-		assert.False(t, duplicateKeys)
+		assert.Empty(t, duplicateKeys)
 		assert.Equal(t, map[string]interface{}{"value": "yes"}, manifest.Raw.Object["data"])
 	})
 
@@ -64,8 +67,30 @@ data:
 		require.Error(t, err)
 		manifest, duplicateKeys, err := ParseYAMLFromState(body)
 		require.NoError(t, err)
-		assert.True(t, duplicateKeys)
+		assert.NotEmpty(t, duplicateKeys)
+		data := manifest.Raw.Object["data"].(map[string]interface{})
+		assert.Equal(t, "new", data["tags"])
+		assert.EqualValues(t, 1, data["a"], "the merged key must survive")
+	})
+
+	t.Run("a tag yaml.v3 rejects does not hide a duplicate", func(t *testing.T) {
+		body := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" +
+			"immutable: !!bool yes\ndata:\n  tags: old\n  tags: new\n"
+		_, err := ParseYAML(body)
+		require.Error(t, err)
+		assert.False(t, IsDuplicateKeyError(err), "yaml.v3 aborts on the tag")
+		manifest, duplicateKeys, err := ParseYAMLFromState(body)
+		require.NoError(t, err)
+		assert.NotEmpty(t, duplicateKeys)
+		assert.Equal(t, true, manifest.Raw.Object["immutable"], "yaml.v2 read it")
 		assert.Equal(t, "new", manifest.Raw.Object["data"].(map[string]interface{})["tags"])
+	})
+
+	t.Run("a tag error without a duplicate stays an error", func(t *testing.T) {
+		_, duplicateKeys, err := ParseYAMLFromState("apiVersion: v1\nkind: ConfigMap\n" +
+			"metadata:\n  name: x\nimmutable: !!bool yes\n")
+		require.Error(t, err)
+		assert.Empty(t, duplicateKeys)
 	})
 
 	t.Run("malformed state is still rejected", func(t *testing.T) {
@@ -85,4 +110,15 @@ data:
 		_, _, err := ParseYAMLFromState("metadata:\n  name: old\n  name: new\ndata: [")
 		require.Error(t, err)
 	})
+}
+
+// TestParseErrorDetail adds the hint only to a duplicate-key error.
+func TestParseErrorDetail(t *testing.T) {
+	_, err := ParseYAML("metadata:\n  name: a\n  name: b\n")
+	require.Error(t, err)
+	assert.Contains(t, ParseErrorDetail(err), "Remove the duplicate key")
+
+	_, err = ParseYAML("metadata: [")
+	require.Error(t, err)
+	assert.NotContains(t, ParseErrorDetail(err), "Remove the duplicate key")
 }

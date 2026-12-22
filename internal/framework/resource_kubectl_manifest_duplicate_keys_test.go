@@ -32,6 +32,10 @@ func TestModifyPlan_DuplicateKeys(t *testing.T) {
 		if resp.Diagnostics.WarningsCount() != 1 {
 			t.Fatalf("expected one warning, got %+v", resp.Diagnostics)
 		}
+		detail := resp.Diagnostics.Warnings()[0].Detail()
+		if !strings.Contains(detail, `line 7: mapping key "tags" already defined at line 6`) {
+			t.Errorf("warning does not name the repeated key: %s", detail)
+		}
 	})
 
 	t.Run("edited body is rejected with a hint", func(t *testing.T) {
@@ -62,6 +66,9 @@ func TestModifyPlan_DuplicateKeys(t *testing.T) {
 
 		if !resp.Diagnostics.HasError() {
 			t.Fatalf("expected an error for a new duplicate-key body")
+		}
+		if !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "Remove the duplicate key") {
+			t.Errorf("missing hint: %s", resp.Diagnostics.Errors()[0].Detail())
 		}
 	})
 }

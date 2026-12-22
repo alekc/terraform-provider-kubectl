@@ -411,9 +411,9 @@ type ReadManifestOptions struct {
 type ReadManifestResult struct {
 	Found       bool
 	InvalidType bool // RestClientInvalidTypeError
-	// DuplicateKeys is true when the stored body repeats a mapping key
-	// and was read with last-value-wins (yaml.ParseYAMLFromState).
-	DuplicateKeys bool
+	// DuplicateKeys lists the mapping keys the stored body repeats, read
+	// with last-value-wins (yaml.ParseYAMLFromState); empty when none.
+	DuplicateKeys []string
 	LiveUID       string
 	// Drift is a human-readable YAML subtree of paths where desired
 	// differs from live. Empty string means in sync. Same rules as
@@ -435,7 +435,7 @@ func ReadManifest(ctx context.Context, provider *KubeProvider, opts ReadManifest
 
 	restClient := GetRestClientFromUnstructured(manifest, provider)
 	if restClient.Status == RestClientInvalidTypeError {
-		return &ReadManifestResult{Found: false, InvalidType: true}, nil
+		return &ReadManifestResult{Found: false, InvalidType: true, DuplicateKeys: duplicateKeys}, nil
 	}
 	if restClient.Error != nil {
 		return nil, fmt.Errorf("failed to create kubernetes rest client for read of resource: %+v", restClient.Error)

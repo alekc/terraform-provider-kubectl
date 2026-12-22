@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/alekc/terraform-provider-kubectl/yaml"
@@ -32,9 +33,14 @@ data:
 	_, err := yaml.ParseYAML(body)
 	require.Error(t, err, "new configuration must still reject duplicate keys")
 
-	var methods []string
+	var (
+		mu      sync.Mutex
+		methods []string
+	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		methods = append(methods, r.Method)
+		mu.Unlock()
 		assert.Equal(t, "/api/v1/namespaces/default/configmaps/duplicate-key", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"duplicate-key","namespace":"default","uid":"test-uid"},"data":{"tags":"new"}}`))
@@ -54,12 +60,15 @@ data:
 	result, err := ReadManifest(context.Background(), provider, ReadManifestOptions{YAMLBody: body})
 	require.NoError(t, err)
 	require.True(t, result.Found)
-	assert.True(t, result.DuplicateKeys, "the caller needs the flag to warn")
+	assert.Equal(t, []string{`line 8: mapping key "tags" already defined at line 7`},
+		result.DuplicateKeys, "the caller needs the keys to warn")
 	assert.Equal(t, "test-uid", result.LiveUID)
 	assert.Empty(t, result.Drift, "the last duplicate value must match the previously applied object")
 
 	err = DeleteManifest(context.Background(), provider, DeleteManifestOptions{YAMLBody: body})
 	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
 	assert.Equal(t, []string{http.MethodGet, http.MethodDelete}, methods)
 }
 
@@ -73,28 +82,49 @@ func TestObfuscateForLog_DuplicateKeySecret(t *testing.T) {
 }
 
 // TestApplyManifestDuplicateKeys checks that ApplyManifest only parses a
-// repeated mapping key when the caller opts in: strict mode fails at the
-// parse with a hint, opt-in mode gets past it (and fails later in the
-// rest client, never on the parse).
+// repeated mapping key when the caller opts in, and that the opt-in sends
+// the last value: the server sees requests for `second`, never `first`.
+// (Not `x`/`y`: yaml.v2, like 3.0.1, reads a bare `y` as a YAML 1.1 bool.)
 func TestApplyManifestDuplicateKeys(t *testing.T) {
-	const body = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n  name: y\n"
+	const body = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: first\n  name: second\n"
 	_, err := ApplyManifest(context.Background(), nil, ApplyManifestOptions{YAMLBody: body})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already defined")
 	assert.Contains(t, err.Error(), "Remove the duplicate key")
 
+	var (
+		mu    sync.Mutex
+		paths []string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		http.Error(w, "stop here", http.StatusInternalServerError)
+	}))
+	defer server.Close()
 	discovery := &fakediscovery.FakeDiscovery{Fake: &clienttesting.Fake{}}
-	provider := &KubeProvider{RestConfig: rest.Config{Host: "http://127.0.0.1:1"}}
+	discovery.Resources = []*meta_v1.APIResourceList{{
+		GroupVersion: "v1",
+		APIResources: []meta_v1.APIResource{{Name: "configmaps", Kind: "ConfigMap", Namespaced: true}},
+	}}
+	provider := &KubeProvider{RestConfig: rest.Config{Host: server.URL}}
 	provider.discoveryOnce.Do(func() {
 		provider.discoveryClient = memory.NewMemCacheClient(discovery)
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = ApplyManifest(ctx, provider, ApplyManifestOptions{YAMLBody: body, AllowDuplicateKeys: true})
+	_, err = ApplyManifest(context.Background(), provider, ApplyManifestOptions{YAMLBody: body, AllowDuplicateKeys: true})
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "failed to parse kubernetes resource")
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, paths, "the apply must reach the server")
+	for _, p := range paths {
+		assert.True(t, strings.HasSuffix(p, "/configmaps/second"), "unexpected request %s", p)
+	}
 }
 
+// TestReadManifestRejectsMalformedState keeps a body that is not valid YAML
+// an error on Read, so the tolerant parse cannot swallow it.
 func TestReadManifestRejectsMalformedState(t *testing.T) {
 	_, err := ReadManifest(context.Background(), nil, ReadManifestOptions{YAMLBody: "metadata: ["})
 	require.Error(t, err)
