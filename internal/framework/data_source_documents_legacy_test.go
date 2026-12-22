@@ -30,7 +30,7 @@ func TestDocumentDataSources_LegacyDocument(t *testing.T) {
 		value     string
 		source    string
 	}{
-		"file": {NewFileDocumentsDataSource(), "content", content, "x"},
+		"file": {NewFileDocumentsDataSource(), "content", content, "/api/v1/configmaps/x"},
 		"path": {NewPathDocumentsDataSource(), "pattern", file, file},
 	} {
 		t.Run(name, func(t *testing.T) {
