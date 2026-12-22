@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -84,10 +85,14 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 
 	manifests := map[string]string{}
 	for _, doc := range documents {
-		manifest, err := yaml.ParseYAML(doc)
+		manifest, problems, err := yaml.ParseYAMLFromState(doc)
 		if err != nil {
 			resp.Diagnostics.AddError("kubectl_file_documents: failed to parse YAML manifest", err.Error())
 			return
+		}
+		if len(problems) > 0 {
+			resp.Diagnostics.AddWarning("kubectl_file_documents: document is not valid for the current YAML parser",
+				legacyDocumentDetail(manifest.GetSelfLink(), problems))
 		}
 		parsed, err := manifest.AsYAML()
 		if err != nil {
@@ -117,4 +122,14 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 	data.Documents = docsVal
 	data.Manifests = manifestsVal
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// legacyDocumentDetail is the warning text of both document data sources for
+// a document only provider versions before 3.0.2 accepted.
+func legacyDocumentDetail(document string, problems []string) string {
+	return fmt.Sprintf("Provider versions before 3.0.2 accepted %s and it is still "+
+		"read the way they did, so the last value of a repeated key wins. A new "+
+		"kubectl_manifest that uses the raw document is rejected. Fix the "+
+		"following, with lines counted from the start of the document:\n\n%s",
+		document, strings.Join(problems, "\n"))
 }

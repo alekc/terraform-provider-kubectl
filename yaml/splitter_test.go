@@ -105,6 +105,22 @@ func readTestFile() (content string) {
 	return string(file)
 }
 
+// TestSplitKeepsLegacyDocument checks the splitter passes on a document with a
+// repeated key unchanged, as versions before 3.0.2 did.
+func TestSplitKeepsLegacyDocument(t *testing.T) {
+	docs, err := SplitMultiDocumentYAML("kind: A\n---\ndata:\n  tags: a\n  tags: b\n")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"kind: A", "data:\n  tags: a\n  tags: b"}, docs)
+}
+
+// TestSplitErrorOmitsDocument checks a parse error names the document by
+// number and does not repeat its content, which can hold secrets.
+func TestSplitErrorOmitsDocument(t *testing.T) {
+	_, err := SplitMultiDocumentYAML("kind: A\n---\npassword: s3cret\nbad: [\n")
+	assert.ErrorContains(t, err, "yaml document 2:")
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
 func check(e error) {
 	if e != nil {
 		panic(e)

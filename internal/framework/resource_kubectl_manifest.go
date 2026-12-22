@@ -632,14 +632,33 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 
+	if len(result.DuplicateKeys) > 0 {
+		resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
+			legacyBodySummary, legacyBodyDetail(result.DuplicateKeys))
+	}
+
 	data.LiveUID = types.StringValue(result.LiveUID)
 	data.Drift = types.StringValue(result.Drift)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-// Update reapplies the manifest in place. The shared kubernetes.ApplyManifest
-// helper is idempotent, so Create and Update share the same code path; the
-// only difference is which framework request type the plan arrives on.
+// legacyBodySummary is one summary for Read and ModifyPlan so Terraform
+// groups their warnings for a resource into a single entry.
+const legacyBodySummary = "kubectl_manifest: yaml_body is not valid for the current YAML parser"
+
+// legacyBodyDetail is the warning text for a yaml_body only provider versions
+// before 3.0.2 accepted; problems is the list ParseYAMLFromState returns.
+func legacyBodyDetail(problems []string) string {
+	return "Provider versions before 3.0.2 accepted this yaml_body. While it " +
+		"stays unchanged it is still read the way they did, so the last value " +
+		"of a repeated key wins. Fix the following in the manifest; any other " +
+		"edit is rejected until then:\n\n" +
+		strings.Join(problems, "\n")
+}
+
+// Update reapplies the manifest in place through the same idempotent
+// kubernetes.ApplyManifest helper as Create, but restores prior state on
+// error and tolerates a repeated key in a body unchanged since state.
 //
 // On any error before or during the apply, the prior state captured from
 // req.State is restored verbatim to resp.State. Without this, a failed
@@ -688,6 +707,9 @@ func (r *manifestResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.Append(resp.State.Set(ctx, &priorData)...)
 		return
 	}
+	// An unchanged body that state already holds may carry a duplicate key
+	// ModifyPlan let through; an edited body must be valid.
+	opts.AllowDuplicateKeys = data.YAMLBody.ValueString() == priorData.YAMLBody.ValueString()
 
 	result, applyErr := kubernetes.ApplyManifest(ctx, provider, opts)
 	if applyErr != nil {
@@ -838,12 +860,38 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
-	parsed, err := yaml.ParseYAML(plan.YAMLBody.ValueString())
+	hasState := !req.State.Raw.IsNull()
+	var state manifestResourceModel
+	if hasState {
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
+	// A body identical to the one in state was accepted by an earlier
+	// version, so a repeated mapping key is tolerated (last value wins)
+	// with a warning. New or edited bodies are parsed strictly.
+	body := plan.YAMLBody.ValueString()
+	var (
+		parsed *yaml.Manifest
+		err    error
+	)
+	if hasState && state.YAMLBody.ValueString() == body {
+		var duplicates []string
+		parsed, duplicates, err = yaml.ParseYAMLFromState(body)
+		if len(duplicates) > 0 {
+			resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
+				legacyBodySummary, legacyBodyDetail(duplicates))
+		}
+	} else {
+		parsed, err = yaml.ParseYAML(body)
+	}
 	if err != nil {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("yaml_body"),
 			"kubectl_manifest plan: failed to parse yaml_body",
-			err.Error(),
+			yaml.ParseErrorDetail(err),
 		)
 		return
 	}
@@ -871,13 +919,7 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
-	if !req.State.Raw.IsNull() {
-		var state manifestResourceModel
-		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-
+	if hasState {
 		if !plan.UpgradeAPIVersion.ValueBool() && state.APIVersion.ValueString() != parsed.GetAPIVersion() {
 			resp.RequiresReplace = append(resp.RequiresReplace, path.Root("api_version"))
 		}
@@ -949,7 +991,9 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
-	obfuscated, obfErr := kubernetes.BuildObfuscatedYAML(plan.YAMLBody.ValueString(), overrideNs, sensitiveFields)
+	// The parse above already rejected a repeated key in a new or edited
+	// body, so the tolerant variant only ever sees an unchanged one.
+	obfuscated, obfErr := kubernetes.BuildObfuscatedYAMLFromState(plan.YAMLBody.ValueString(), overrideNs, sensitiveFields)
 	if obfErr != nil {
 		resp.Diagnostics.AddError(
 			"kubectl_manifest plan: failed to obfuscate yaml_body",

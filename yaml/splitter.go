@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	yamlParser "gopkg.in/yaml.v3"
 	"strings"
 )
 
@@ -31,18 +30,25 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 
 	scanner.Split(splitYAMLDocument)
 
-	for scanner.Scan() {
+	index := 0
+	for first := true; scanner.Scan(); first = false {
 		document := strings.TrimSpace(scanner.Text())
+		// Text before the first separator is not a document if it is blank
+		// or only comments.
+		if !first || !isPreamble(document) {
+			index++
+		}
 
 		// attempt to parse the document as yaml
-		rawYamlParsed := &map[string]interface{}{}
-		err := yamlParser.Unmarshal([]byte(document), rawYamlParsed)
+		// as earlier versions did; the caller's parse reports any problems
+		rawYamlParsed, _, err := decodeLegacy(document)
 		if err != nil {
-			return documents, fmt.Errorf("Error parsing yaml document: %v\n%v", err, document)
+			// No document text: it can hold rendered sensitive_vars.
+			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, err)
 		}
 
 		// skip empty yaml documents
-		if len(*rawYamlParsed) == 0 {
+		if len(rawYamlParsed) == 0 {
 			continue
 		}
 
@@ -51,6 +57,17 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 	}
 
 	return documents, nil
+}
+
+// isPreamble reports whether text has no YAML content at all.
+func isPreamble(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			return false
+		}
+	}
+	return true
 }
 
 const yamlSeparator = "\n---"
