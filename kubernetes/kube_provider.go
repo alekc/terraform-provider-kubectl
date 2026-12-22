@@ -90,10 +90,16 @@ func (p *KubeProvider) ToRawKubeConfigLoader() clientcmd.ClientConfig {
 	return nil
 }
 
-// ToRESTConfig returns the configured REST config. Pointer is to the
-// struct on KubeProvider, so callers must not mutate it.
+// ToRESTConfig returns a copy of the configured REST config that the caller
+// owns. cli-runtime writes GroupVersion, APIPath and ContentConfig into the
+// returned config before building each client, so sharing one pointer lets
+// concurrent applies send requests to each other's API group.
 func (p *KubeProvider) ToRESTConfig() (*restclient.Config, error) {
-	return &p.RestConfig, nil
+	cfg := p.RestConfig
+	if cfg.ExecProvider != nil {
+		cfg.ExecProvider = cfg.ExecProvider.DeepCopy()
+	}
+	return &cfg, nil
 }
 
 // ToDiscoveryClient returns the provider's shared cached discovery client,
