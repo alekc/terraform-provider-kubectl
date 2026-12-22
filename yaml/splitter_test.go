@@ -105,13 +105,12 @@ func readTestFile() (content string) {
 	return string(file)
 }
 
-// TestSplitKeepsDuplicateKeyError checks the splitter still rejects a repeated
-// key and that its error still carries the removal hint.
-func TestSplitKeepsDuplicateKeyError(t *testing.T) {
-	_, err := SplitMultiDocumentYAML("kind: A\n---\ndata:\n  tags: a\n  tags: b\n")
-	assert.Error(t, err)
-	assert.True(t, IsDuplicateKeyError(err))
-	assert.Contains(t, ParseErrorDetail(err), "Remove the duplicate key")
+// TestSplitKeepsLegacyDocument checks the splitter passes on a document with a
+// repeated key unchanged, as versions before 3.0.2 did.
+func TestSplitKeepsLegacyDocument(t *testing.T) {
+	docs, err := SplitMultiDocumentYAML("kind: A\n---\ndata:\n  tags: a\n  tags: b\n")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"kind: A", "data:\n  tags: a\n  tags: b"}, docs)
 }
 
 // TestSplitErrorOmitsDocument checks a parse error names the document by

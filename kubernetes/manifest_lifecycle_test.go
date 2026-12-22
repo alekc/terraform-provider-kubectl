@@ -255,3 +255,12 @@ stringData:
 		"placeholder must mention both 'obfuscation failed' and 'body suppressed', got: %q",
 		out)
 }
+
+// TestObfuscatedYAMLErrorOmitsValue checks a sensitive_fields path through a
+// plain value is reported without that value.
+func TestObfuscatedYAMLErrorOmitsValue(t *testing.T) {
+	_, err := BuildObfuscatedYAML("apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\nstringData:\n  password: s3cret\n",
+		"", []string{"stringData.password.child"})
+	require.ErrorContains(t, err, `"stringData.password.child"`)
+	assert.NotContains(t, err.Error(), "s3cret")
+}

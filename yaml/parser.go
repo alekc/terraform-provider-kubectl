@@ -16,7 +16,8 @@ import (
 // DuplicateKeyHint is appended to a strict parse error caused by a repeated
 // mapping key, since provider versions before 3.0.2 accepted such a body.
 const DuplicateKeyHint = "\n\nProvider versions before 3.0.2 accepted a repeated " +
-	"mapping key and used the last value. Remove the duplicate key."
+	"mapping key and used the last value. Remove the duplicate key, or combine " +
+	"repeated \"<<\" keys into one list."
 
 // IsDuplicateKeyError reports whether err is a yaml.v3 error made only of
 // duplicate mapping key complaints, the one failure yaml.v2 (provider 3.0.1
@@ -44,31 +45,40 @@ func ParseErrorDetail(err error) string {
 }
 
 // ParseYAMLFromState is ParseYAML for a body an earlier provider version
-// accepted. A repeated key decodes as yaml.v2 did (last value wins). The
-// returned list names each one, plus any other strict error, for a warning.
+// accepted. One only yaml.v2 can read is decoded as it did (last value wins);
+// the returned list says what the strict parser rejects, for a warning.
 func ParseYAMLFromState(body string) (*Manifest, []string, error) {
-	manifest, err := ParseYAML(body)
-	if err == nil {
-		return manifest, nil, nil
-	}
-	duplicates := duplicateKeys(body)
-	if len(duplicates) == 0 {
+	raw, problems, err := decodeLegacy(body)
+	if err != nil {
 		return nil, nil, err
 	}
-	for _, other := range otherParseErrors(err) {
-		duplicates = append(duplicates, "also rejected by the strict parser: "+other)
+	manifest, err := newManifest(raw)
+	if err != nil {
+		return nil, nil, err
 	}
+	return manifest, problems, nil
+}
+
+// decodeLegacy decodes body with yaml.v3, then with yaml.v2 if that fails,
+// and lists what yaml.v3 rejected.
+func decodeLegacy(body string) (map[string]interface{}, []string, error) {
 	raw := map[string]interface{}{}
-	// Return the tolerant decode's own error, not the duplicate-key one: it
-	// is what the user hits next, and the hint would blame the wrong thing.
+	strictErr := redactError(yamlParser.Unmarshal([]byte(body), &raw))
+	if strictErr == nil {
+		return raw, nil, nil
+	}
+	problems := duplicateKeys(body)
+	// A fresh map: the failed decode may have filled part of the first one.
+	raw = map[string]interface{}{}
 	if legacyErr := yamlLegacy.Unmarshal([]byte(body), &raw); legacyErr != nil {
+		if len(problems) == 0 {
+			return nil, nil, strictErr
+		}
+		// Not the duplicate-key error: this is what the user hits next, and
+		// the hint would blame the wrong thing.
 		return nil, nil, redactError(legacyErr)
 	}
-	manifest, buildErr := newManifest(raw)
-	if buildErr != nil {
-		return nil, nil, buildErr
-	}
-	return manifest, duplicates, nil
+	return raw, append(problems, otherParseErrors(strictErr)...), nil
 }
 
 // otherParseErrors is the part of a strict parse error that is not a
@@ -90,6 +100,9 @@ func otherParseErrors(err error) []string {
 	return other
 }
 
+// mergeTag is the tag yaml.v3 resolves for a plain << key.
+const mergeTag = "!!merge"
+
 // duplicateKeys lists repeated mapping keys in yaml.v3's wording. It walks
 // the node tree, so a tag error that aborts a decode (`!!bool yes`, which
 // yaml.v2 accepted) cannot hide them.
@@ -105,7 +118,14 @@ func duplicateKeys(body string) []string {
 			for i := 0; i < len(n.Content); i += 2 {
 				for j := i + 2; j < len(n.Content); j += 2 {
 					ki, kj := n.Content[i], n.Content[j]
-					if ki.Kind == kj.Kind && ki.Value == kj.Value {
+					if ki.Kind != kj.Kind || ki.Value != kj.Value {
+						continue
+					}
+					if kj.Tag == mergeTag {
+						// yaml.v2 applies every merge, so removing one loses keys.
+						found = append(found, fmt.Sprintf("line %d: \"<<\" already used at line %d; both apply, "+
+							"so combine them into one list with this one first", kj.Line, ki.Line))
+					} else {
 						found = append(found, fmt.Sprintf("line %d: mapping key %#v already defined at line %d", kj.Line, kj.Value, ki.Line))
 					}
 				}

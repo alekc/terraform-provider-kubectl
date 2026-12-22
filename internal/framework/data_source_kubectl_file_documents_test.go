@@ -1,7 +1,6 @@
 package framework_test
 
 import (
-	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -89,31 +88,6 @@ YAML
 				resource.TestCheckResourceAttr("data.kubectl_file_documents.test", "manifests./apis/service1s", "kind: Service1\n"),
 				resource.TestCheckResourceAttr("data.kubectl_file_documents.test", "manifests./apis/service2s", "kind: Service2\n"),
 			),
-		}},
-	})
-}
-
-// TestAccKubectlDataSourceFileDocuments_duplicateKeyHint checks that a
-// repeated key, rejected by the splitter, still gets the removal hint.
-func TestAccKubectlDataSourceFileDocuments_duplicateKeyHint(t *testing.T) {
-	t.Parallel()
-
-	cfg := `
-data "kubectl_file_documents" "test" {
-  content = <<YAML
-kind: ConfigMap
-data:
-  tags: a
-  tags: b
-YAML
-}
-`
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{{
-			Config:      cfg,
-			ExpectError: regexp.MustCompile(`(?s)already defined.*Remove the duplicate key`),
 		}},
 	})
 }

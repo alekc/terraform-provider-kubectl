@@ -182,10 +182,14 @@ func (d *pathDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 
 	manifests := map[string]string{}
 	for _, doc := range allDocuments {
-		manifest, err := yaml.ParseYAML(doc)
+		manifest, problems, err := yaml.ParseYAMLFromState(doc)
 		if err != nil {
 			resp.Diagnostics.AddError("kubectl_path_documents: failed to parse YAML manifest", yaml.ParseErrorDetail(err))
 			return
+		}
+		if len(problems) > 0 {
+			resp.Diagnostics.AddWarning("kubectl_path_documents: document is not valid for the current YAML parser",
+				legacyDocumentDetail(manifest.GetSelfLink(), problems))
 		}
 		parsed, err := manifest.AsYAML()
 		if err != nil {

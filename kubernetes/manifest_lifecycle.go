@@ -667,7 +667,8 @@ func obfuscateManifest(obfuscated *yaml.Manifest, overrideNamespace string, sens
 		path := strings.Split(s, ".")
 		_, exists, lookupErr := meta_v1_unstruct.NestedFieldNoCopy(obfuscated.Raw.Object, path...)
 		if lookupErr != nil {
-			return "", fmt.Errorf("failed to access sensitive field %q: %v", s, lookupErr)
+			// The lookup error prints the value it stopped at.
+			return "", fmt.Errorf("failed to access sensitive field %q: a parent of that path is not a map", s)
 		}
 		if !exists {
 			log.Printf("[TRACE] sensitive field %s skipped, does not exist", s)

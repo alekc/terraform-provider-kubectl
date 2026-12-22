@@ -634,7 +634,7 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 
 	if len(result.DuplicateKeys) > 0 {
 		resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
-			duplicateKeysSummary, duplicateKeysDetail(result.DuplicateKeys))
+			legacyBodySummary, legacyBodyDetail(result.DuplicateKeys))
 	}
 
 	data.LiveUID = types.StringValue(result.LiveUID)
@@ -642,18 +642,18 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-// duplicateKeysSummary is one summary for Read and ModifyPlan so Terraform
+// legacyBodySummary is one summary for Read and ModifyPlan so Terraform
 // groups their warnings for a resource into a single entry.
-const duplicateKeysSummary = "kubectl_manifest: duplicate mapping keys in yaml_body"
+const legacyBodySummary = "kubectl_manifest: yaml_body is not valid for the current YAML parser"
 
-// duplicateKeysDetail is the warning text for a yaml_body that repeats a
-// mapping key; duplicates is the list ParseYAMLFromState returns.
-func duplicateKeysDetail(duplicates []string) string {
-	return "yaml_body repeats a mapping key, which is invalid YAML. " +
-		"Provider versions before 3.0.2 accepted it and the last value won; " +
-		"that value is still used here. Remove the duplicate key from the " +
-		"manifest so a future version does not reject it:\n\n" +
-		strings.Join(duplicates, "\n")
+// legacyBodyDetail is the warning text for a yaml_body only provider versions
+// before 3.0.2 accepted; problems is the list ParseYAMLFromState returns.
+func legacyBodyDetail(problems []string) string {
+	return "Provider versions before 3.0.2 accepted this yaml_body. While it " +
+		"stays unchanged it is still read the way they did, so the last value " +
+		"of a repeated key wins. Fix the following in the manifest; any other " +
+		"edit is rejected until then:\n\n" +
+		strings.Join(problems, "\n")
 }
 
 // Update reapplies the manifest in place through the same idempotent
@@ -882,7 +882,7 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		parsed, duplicates, err = yaml.ParseYAMLFromState(body)
 		if len(duplicates) > 0 {
 			resp.Diagnostics.AddAttributeWarning(path.Root("yaml_body"),
-				duplicateKeysSummary, duplicateKeysDetail(duplicates))
+				legacyBodySummary, legacyBodyDetail(duplicates))
 		}
 	} else {
 		parsed, err = yaml.ParseYAML(body)

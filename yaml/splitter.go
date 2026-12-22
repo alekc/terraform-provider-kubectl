@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	yamlParser "gopkg.in/yaml.v3"
 	"strings"
 )
 
@@ -41,16 +40,16 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 		}
 
 		// attempt to parse the document as yaml
-		rawYamlParsed := &map[string]interface{}{}
-		err := yamlParser.Unmarshal([]byte(document), rawYamlParsed)
+		// as earlier versions did; the caller's parse reports any problems
+		rawYamlParsed, _, err := decodeLegacy(document)
 		if err != nil {
 			// No document text: it can hold rendered sensitive_vars. %w keeps
 			// the error typed for ParseErrorDetail's hint.
-			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, redactError(err))
+			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, err)
 		}
 
 		// skip empty yaml documents
-		if len(*rawYamlParsed) == 0 {
+		if len(rawYamlParsed) == 0 {
 			continue
 		}
 

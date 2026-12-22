@@ -86,17 +86,33 @@ data:
 		require.NoError(t, err)
 		assert.Equal(t, []string{
 			"line 8: mapping key \"tags\" already defined at line 7",
-			"also rejected by the strict parser: " + strictErr.Error(),
+			strictErr.Error(),
 		}, duplicateKeys, "the warning names the tag error the next edit hits")
 		assert.Equal(t, true, manifest.Raw.Object["immutable"], "yaml.v2 read it")
 		assert.Equal(t, "new", manifest.Raw.Object["data"].(map[string]interface{})["tags"])
 	})
 
-	t.Run("a tag error without a duplicate stays an error", func(t *testing.T) {
-		_, duplicateKeys, err := ParseYAMLFromState("apiVersion: v1\nkind: ConfigMap\n" +
+	t.Run("a tag error without a duplicate is tolerated too", func(t *testing.T) {
+		manifest, problems, err := ParseYAMLFromState("apiVersion: v1\nkind: ConfigMap\n" +
 			"metadata:\n  name: x\nimmutable: !!bool yes\n")
-		require.Error(t, err)
-		assert.Empty(t, duplicateKeys)
+		require.NoError(t, err)
+		require.Len(t, problems, 1)
+		assert.Contains(t, problems[0], "cannot decode !!str <redacted> as a !!bool")
+		assert.Equal(t, true, manifest.Raw.Object["immutable"])
+	})
+
+	t.Run("a repeated merge key is combined, not removed", func(t *testing.T) {
+		head := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" +
+			"a: &a\n  k: a\n  onlyA: 1\nb: &b\n  k: b\n  onlyB: 2\ndata:\n"
+		legacy, problems, err := ParseYAMLFromState(head + "  <<: *a\n  <<: *b\n")
+		require.NoError(t, err)
+		require.Len(t, problems, 1)
+		assert.Contains(t, problems[0], "combine them into one list with this one first")
+
+		// Following that advice gives the same data under the strict parser.
+		combined, err := ParseYAML(head + "  <<: [*b, *a]\n")
+		require.NoError(t, err)
+		assert.EqualValues(t, legacy.Raw.Object["data"], combined.Raw.Object["data"])
 	})
 
 	t.Run("malformed state is still rejected", func(t *testing.T) {
