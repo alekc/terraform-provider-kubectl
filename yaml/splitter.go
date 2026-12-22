@@ -31,15 +31,16 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 
 	scanner.Split(splitYAMLDocument)
 
-	for scanner.Scan() {
+	for index := 1; scanner.Scan(); index++ {
 		document := strings.TrimSpace(scanner.Text())
 
 		// attempt to parse the document as yaml
 		rawYamlParsed := &map[string]interface{}{}
 		err := yamlParser.Unmarshal([]byte(document), rawYamlParsed)
 		if err != nil {
-			// %w keeps the yaml.v3 error typed for ParseErrorDetail's hint.
-			return documents, fmt.Errorf("Error parsing yaml document: %w\n%v", err, document)
+			// No document text: it can hold rendered sensitive_vars. %w keeps
+			// the yaml.v3 error typed for ParseErrorDetail's hint.
+			return documents, fmt.Errorf("Error parsing yaml document %d: %w", index, err)
 		}
 
 		// skip empty yaml documents

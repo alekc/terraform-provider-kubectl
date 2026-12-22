@@ -114,6 +114,14 @@ func TestSplitKeepsDuplicateKeyError(t *testing.T) {
 	assert.Contains(t, ParseErrorDetail(err), "Remove the duplicate key")
 }
 
+// TestSplitErrorOmitsDocument checks a parse error names the document by
+// number and does not repeat its content, which can hold secrets.
+func TestSplitErrorOmitsDocument(t *testing.T) {
+	_, err := SplitMultiDocumentYAML("kind: A\n---\npassword: s3cret\nbad: [\n")
+	assert.ErrorContains(t, err, "yaml document 2:")
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
 func check(e error) {
 	if e != nil {
 		panic(e)
