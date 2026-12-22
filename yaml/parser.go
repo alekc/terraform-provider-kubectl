@@ -43,9 +43,9 @@ func ParseErrorDetail(err error) string {
 	return err.Error()
 }
 
-// ParseYAMLFromState is ParseYAML for a body that an earlier provider
-// version already accepted. A repeated mapping key is decoded as yaml.v2
-// did (last value wins) and its yaml.v3 messages are returned for a warning.
+// ParseYAMLFromState is ParseYAML for a body an earlier provider version
+// accepted. A repeated key decodes as yaml.v2 did (last value wins). The
+// returned list names each one, plus any other strict error, for a warning.
 func ParseYAMLFromState(body string) (*Manifest, []string, error) {
 	manifest, err := ParseYAML(body)
 	if err == nil {
@@ -54,6 +54,9 @@ func ParseYAMLFromState(body string) (*Manifest, []string, error) {
 	duplicates := duplicateKeys(body)
 	if len(duplicates) == 0 {
 		return nil, nil, err
+	}
+	for _, other := range otherParseErrors(err) {
+		duplicates = append(duplicates, "also rejected by the strict parser: "+other)
 	}
 	raw := map[string]interface{}{}
 	// Return the tolerant decode's own error, not the duplicate-key one: it
@@ -66,6 +69,25 @@ func ParseYAMLFromState(body string) (*Manifest, []string, error) {
 		return nil, nil, buildErr
 	}
 	return manifest, duplicates, nil
+}
+
+// otherParseErrors is the part of a strict parse error that is not a
+// repeated mapping key, such as a tag error that aborts the whole decode.
+func otherParseErrors(err error) []string {
+	if IsDuplicateKeyError(err) {
+		return nil
+	}
+	var typeErr *yamlParser.TypeError
+	if !errors.As(err, &typeErr) {
+		return []string{err.Error()}
+	}
+	var other []string
+	for _, message := range typeErr.Errors {
+		if !strings.Contains(message, ": mapping key ") || !strings.Contains(message, " already defined at line ") {
+			other = append(other, message)
+		}
+	}
+	return other
 }
 
 // duplicateKeys lists repeated mapping keys in yaml.v3's wording. It walks

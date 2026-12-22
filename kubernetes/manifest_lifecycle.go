@@ -196,11 +196,7 @@ func ApplyManifest(ctx context.Context, provider *KubeProvider, opts ApplyManife
 	}
 	manifest, err := parse(opts.YAMLBody)
 	if err != nil {
-		hint := ""
-		if yaml.IsDuplicateKeyError(err) {
-			hint = yaml.DuplicateKeyHint
-		}
-		return nil, fmt.Errorf("failed to parse kubernetes resource: %+v%s", err, hint)
+		return nil, fmt.Errorf("failed to parse kubernetes resource: %s", yaml.ParseErrorDetail(err))
 	}
 	if opts.OverrideNamespace != "" {
 		manifest.SetNamespace(opts.OverrideNamespace)

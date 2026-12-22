@@ -647,7 +647,7 @@ func (r *manifestResource) Read(ctx context.Context, req resource.ReadRequest, r
 const duplicateKeysSummary = "kubectl_manifest: duplicate mapping keys in yaml_body"
 
 // duplicateKeysDetail is the warning text for a yaml_body that repeats a
-// mapping key; duplicates are yaml.v3's per-key messages with line numbers.
+// mapping key; duplicates is the list ParseYAMLFromState returns.
 func duplicateKeysDetail(duplicates []string) string {
 	return "yaml_body repeats a mapping key, which is invalid YAML. " +
 		"Provider versions before 3.0.2 accepted it and the last value won; " +
@@ -888,14 +888,10 @@ func (r *manifestResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		parsed, err = yaml.ParseYAML(body)
 	}
 	if err != nil {
-		detail := err.Error()
-		if yaml.IsDuplicateKeyError(err) {
-			detail += yaml.DuplicateKeyHint
-		}
 		resp.Diagnostics.AddAttributeError(
 			path.Root("yaml_body"),
 			"kubectl_manifest plan: failed to parse yaml_body",
-			detail,
+			yaml.ParseErrorDetail(err),
 		)
 		return
 	}

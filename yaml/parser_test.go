@@ -1,10 +1,12 @@
 package yaml
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	yamlParser "gopkg.in/yaml.v3"
 )
 
 // TestParseYAMLFromState covers the tolerant parse of a stored body.
@@ -79,9 +81,13 @@ data:
 		_, err := ParseYAML(body)
 		require.Error(t, err)
 		assert.False(t, IsDuplicateKeyError(err), "yaml.v3 aborts on the tag")
+		strictErr := err
 		manifest, duplicateKeys, err := ParseYAMLFromState(body)
 		require.NoError(t, err)
-		assert.NotEmpty(t, duplicateKeys)
+		assert.Equal(t, []string{
+			"line 8: mapping key \"tags\" already defined at line 7",
+			"also rejected by the strict parser: " + strictErr.Error(),
+		}, duplicateKeys, "the warning names the tag error the next edit hits")
 		assert.Equal(t, true, manifest.Raw.Object["immutable"], "yaml.v2 read it")
 		assert.Equal(t, "new", manifest.Raw.Object["data"].(map[string]interface{})["tags"])
 	})
@@ -121,4 +127,13 @@ func TestParseErrorDetail(t *testing.T) {
 	_, err = ParseYAML("metadata: [")
 	require.Error(t, err)
 	assert.NotContains(t, ParseErrorDetail(err), "Remove the duplicate key")
+}
+
+func TestOtherParseErrors(t *testing.T) {
+	duplicate := `line 3: mapping key "a" already defined at line 2`
+	other := "line 5: cannot unmarshal !!seq into string"
+	assert.Empty(t, otherParseErrors(&yamlParser.TypeError{Errors: []string{duplicate}}))
+	assert.Equal(t, []string{other},
+		otherParseErrors(&yamlParser.TypeError{Errors: []string{duplicate, other}}))
+	assert.Equal(t, []string{"boom"}, otherParseErrors(errors.New("boom")))
 }
