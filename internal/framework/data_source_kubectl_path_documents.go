@@ -173,7 +173,7 @@ func (d *pathDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 		if err != nil {
 			resp.Diagnostics.AddError(
 				"kubectl_path_documents: failed to split multi-document YAML",
-				fmt.Sprintf("%s: %s", item, err),
+				fmt.Sprintf("%s: %s", item, yaml.ParseErrorDetail(err)),
 			)
 			return
 		}

@@ -78,7 +78,7 @@ func (d *fileDocumentsDataSource) Read(ctx context.Context, req datasource.ReadR
 	content := data.Content.ValueString()
 	documents, err := yaml.SplitMultiDocumentYAML(content)
 	if err != nil {
-		resp.Diagnostics.AddError("kubectl_file_documents: failed to split multi-document YAML", err.Error())
+		resp.Diagnostics.AddError("kubectl_file_documents: failed to split multi-document YAML", yaml.ParseErrorDetail(err))
 		return
 	}
 

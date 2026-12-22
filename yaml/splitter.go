@@ -38,7 +38,8 @@ func SplitMultiDocumentYAML(multidoc string) (documents []string, err error) {
 		rawYamlParsed := &map[string]interface{}{}
 		err := yamlParser.Unmarshal([]byte(document), rawYamlParsed)
 		if err != nil {
-			return documents, fmt.Errorf("Error parsing yaml document: %v\n%v", err, document)
+			// %w keeps the yaml.v3 error typed for ParseErrorDetail's hint.
+			return documents, fmt.Errorf("Error parsing yaml document: %w\n%v", err, document)
 		}
 
 		// skip empty yaml documents
