@@ -1270,6 +1270,8 @@ func boolOrTrue(b types.Bool) bool {
 // fillNullDefaults sets the nine apply options to their schema Default when
 // null. Default only applies to config, so a null from v2.x, gavinbunney or
 // 3.0.x state would otherwise plan a diff and re-apply the manifest (#412).
+// It also turns an empty namespace, which the 2.x importer stored for
+// cluster-scoped kinds, into the null that ModifyPlan plans.
 func fillNullDefaults(m *manifestResourceModel) {
 	setBool := func(b *types.Bool, v bool) {
 		if b.IsNull() {
@@ -1286,6 +1288,10 @@ func fillNullDefaults(m *manifestResourceModel) {
 	setBool(&m.ValidateSchema, true)
 	if m.FieldManager.IsNull() {
 		m.FieldManager = types.StringValue(defaultFieldManager)
+	}
+	// Equal, not ValueString() == "", so an unknown stays unknown.
+	if m.Namespace.Equal(types.StringValue("")) {
+		m.Namespace = types.StringNull()
 	}
 }
 
