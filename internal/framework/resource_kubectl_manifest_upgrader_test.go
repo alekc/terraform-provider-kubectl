@@ -370,3 +370,37 @@ func TestUpgradeState_RegistersBothVersions(t *testing.T) {
 		}
 	}
 }
+
+// TestPromoteV1ToV2_ImportedClusterScoped covers a cluster-scoped object that
+// 2.x imported: its importer stored namespace as "", while ModifyPlan plans
+// null, so keeping the "" plans an update for every such object.
+func TestPromoteV1ToV2_ImportedClusterScoped(t *testing.T) {
+	t.Parallel()
+
+	got := promoteV1ToV2(manifestResourceModelV1{
+		Kind:      types.StringValue("ClusterRole"),
+		Namespace: types.StringValue(""),
+	})
+	if !got.Namespace.IsNull() {
+		t.Errorf("namespace: got %v, want null", got.Namespace)
+	}
+}
+
+// TestFillNullDefaults_Namespace checks that only an empty namespace becomes
+// null.
+func TestFillNullDefaults_Namespace(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ in, want types.String }{
+		"empty":   {types.StringValue(""), types.StringNull()},
+		"null":    {types.StringNull(), types.StringNull()},
+		"set":     {types.StringValue("demo"), types.StringValue("demo")},
+		"unknown": {types.StringUnknown(), types.StringUnknown()},
+	} {
+		m := manifestResourceModel{Namespace: tc.in}
+		fillNullDefaults(&m)
+		if !m.Namespace.Equal(tc.want) {
+			t.Errorf("%s: got %v, want %v", name, m.Namespace, tc.want)
+		}
+	}
+}
